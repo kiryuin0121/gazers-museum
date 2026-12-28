@@ -9,8 +9,8 @@ import { BACK_WALL_Z, ROOM, VIEWER_EYE_HEIGHT_CM } from "@/lib/galleryRoom";
 // いつ、どれだけの勢いで足が着くかは、体の動き（lib/tour/gait.ts、approach.ts）が決める
 
 const URL = "/audio/footsteps.wav";
-// 全体の大きさ。音楽と展示の後ろにいて、耳を澄ますと分かるくらい
-const VOLUME = 0.4;
+// 全体の大きさ。音楽が鳴っていても、歩いていることがはっきり分かるくらい（0.32 と 0.4 は小さすぎた。2026-12-28）
+const VOLUME = 0.8;
 // 1 歩を鳴らす長さ: かかとが着く前（秒）、次のかかとの手前まで、余韻を消す時間（秒）
 const LEAD_S = 0.03;
 const FADE_S = 0.18;
