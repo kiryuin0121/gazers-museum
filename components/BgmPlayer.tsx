@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { setFootstepsEnabled } from "@/lib/footsteps";
 import { useExhibitStore } from "@/stores/exhibit";
 
 // BGM: ムソルグスキー「展覧会の絵」最初のプロムナード（Musopen のピアノ録音、パブリックドメイン。docs/credits.md）
@@ -58,6 +59,12 @@ export default function BgmPlayer({ hideButton }: { hideButton: boolean }) {
     return () => cancelAnimationFrame(frame);
   }, [entered, muted]);
 
+  // 足音も同じボタンで消す
+  useEffect(() => {
+    setFootstepsEnabled(entered && !muted);
+    return () => setFootstepsEnabled(false);
+  }, [entered, muted]);
+
   const toggle = () => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -78,10 +85,10 @@ export default function BgmPlayer({ hideButton }: { hideButton: boolean }) {
         <button
           type="button"
           onClick={toggle}
-          aria-label={muted ? "音楽を流す" : "音楽を止める"}
+          aria-label={muted ? "音を出す" : "音を消す"}
           className="min-h-11 px-1 text-left text-white/50 text-xs hover:text-white/75 lg:min-h-0 lg:text-[10px] lg:text-white/40 lg:tracking-[0.2em]"
         >
-          {muted || !playing ? "♪ 音楽 オフ" : "♪ 音楽 オン"}
+          {muted || !playing ? "♪ 音 オフ" : "♪ 音 オン"}
         </button>
       )}
     </>

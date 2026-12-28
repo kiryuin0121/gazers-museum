@@ -8,7 +8,7 @@ import { useExhibitStore } from "@/stores/exhibit";
 import { useViewerStore } from "@/stores/viewer";
 import BgmPlayer from "./BgmPlayer";
 
-// 画面の左下: 音楽のオン・オフと、操作方法の切り替え（段階 6。見た目は仮）
+// 画面の左下: 音（音楽と足音）のオン・オフと、操作方法の切り替え（段階 6。見た目は仮）
 export default function ExhibitControls({ hidden }: { hidden: boolean }) {
   const entered = useExhibitStore((state) => state.entered);
   const source = useViewerStore((state) => state.source);

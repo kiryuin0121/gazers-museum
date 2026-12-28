@@ -4,8 +4,15 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three/webgpu";
 import { diag } from "@/lib/diag";
+import { playFootstep } from "@/lib/footsteps";
 import { FLOOR_Y, VIEWER_EYE_HEIGHT_CM } from "@/lib/galleryRoom";
 import { buildDeparture, type Departure } from "@/lib/tour/departure";
+import {
+  advanceGait,
+  footfallForce,
+  gaitPose,
+  heelLanded,
+} from "@/lib/tour/gait";
 import { buildTourPath } from "@/lib/tour/path";
 import { tourRuntime, useTourStore } from "@/lib/tour/runtime";
 import { PERIMETER, perimeterPoint, type TourStop } from "@/lib/tour/stops";
@@ -21,7 +28,8 @@ import StandingViewer from "./StandingViewer";
 // 歩く速さ（cm/s）と、加速・減速の強さ（cm/s²）
 const WALK_SPEED = 80;
 const ACCEL = 45;
-const DECEL = 35;
+// 止まるとき: 最後の 2〜3 歩で体重を受け止め、速さがなめらかに 0 になる（平均の減速、cm/s²）
+const DECEL = 28;
 // 加速の変わり方をならす（1 秒あたり。急に踏み出さない）
 const ACCEL_SMOOTH = 5;
 // 毎回の揺らぎ: 速さ ±8%、道筋の横のずれ ±25cm、視線の先行 ±15%
@@ -45,10 +53,14 @@ const DEPART_BLEND_MIN_CM = 160;
 const DEPART_BLEND_PER_OFFSET = 3;
 // 合流する所は、次の作品までの残りのこの割合より手前
 const DEPART_JOIN_MAX_FRACTION = 0.6;
-// 揺れ: 上下（cm）と左右の傾き（度）、歩調（1 秒あたりの歩数）
-const BOB_CM = 0.5;
-const ROLL_DEG = 0.3;
-const STEPS_PER_S = 1.8;
+// 歩き出し: 先に頭と体を行く先へ向け、それから歩き出す。体重を前へ移して速さを上げ始める時刻と、普通に踏み出せる時刻（秒）。
+// 向きを変えながら同時に進むと、横へ滑る動きになり、歩いていないのに足音がするように聞こえた（2026-12-28）
+const SET_OFF_S: [number, number] = [0.35, 1.5];
+// 歩き出す前に、見る点を先へ送り終える時刻（秒）と、送るのを歩く速さに任せ始める・任せきる時刻（秒）
+const TURN_LOOK_S = 1.2;
+const TURN_RELEASE_S: [number, number] = [1.8, 3.6];
+// 歩き出しの歩の進み: 両足で立った所から踏み出し、最初のかかとが着くまで
+const FIRST_STEP_PHASE = 0.4;
 // 目が動き出す、次の作品までの残りの距離（cm）
 const AWAKE_WITHIN_CM = 300;
 
@@ -117,10 +129,14 @@ export default function TourCamera({
     departure: null as Departure | null,
     // 歩き出したときの、目の高さからのずれ（近寄って身を乗り出した分。合流するまでに戻す）
     departY: 0,
+    // 止まり始めてから: 始めの速さ、残りの距離（弧長）、かける時間、経った時間（秒）。歩いている間は null
+    brake: null as { v: number; distance: number; s: number; t: number } | null,
     // 今のフレームで、ずれを残している割合
     blend: 0,
     time: 0,
+    // 歩数（lib/tour/gait.ts）と、立ち止まった所から歩き出した時刻
     phase: 0,
+    setOffAt: Number.NEGATIVE_INFINITY,
   });
 
   useLayoutEffect(() => {
@@ -206,6 +222,9 @@ export default function TourCamera({
       w.pitch = Math.asin(THREE.MathUtils.clamp(forward.y, -1, 1));
       w.yawV = 0;
       w.pitchV = 0;
+      // 立った姿勢から 1 歩目を踏み出す（踏み出す足は、前に止まったときの続き）
+      w.phase = Math.ceil(w.phase) + FIRST_STEP_PHASE;
+      w.setOffAt = w.time;
       path.pointAt(w.s, scratch.current.point);
       const away = Math.hypot(
         camera.position.x - scratch.current.point.x,
@@ -253,6 +272,7 @@ export default function TourCamera({
     // 着くまでに溶かしきる（着いたら立つ人の視点の初期の位置にちょうど一致させる）
     w.departSpan = Math.max(1, Math.min(w.departSpan, Math.abs(target - w.s)));
     w.target = target;
+    w.brake = null;
     tourRuntime.walking = true;
     setUi({ walking: true });
   };
@@ -285,18 +305,44 @@ export default function TourCamera({
       return;
     }
 
-    // 歩く: 残りの距離から、減速して止まれる速さを上限にする
+    // 歩く: 残りの距離が、なめらかに止まるのに要る距離になったら止まり始める
     const remaining = w.target - w.s;
     const direction = Math.sign(remaining);
-    const desired =
-      direction * Math.min(w.speed, Math.sqrt(2 * DECEL * Math.abs(remaining)));
-    const command = THREE.MathUtils.clamp((desired - w.v) * 4, -ACCEL, ACCEL);
-    w.a += (command - w.a) * (1 - Math.exp(-ACCEL_SMOOTH * dt));
-    w.v += w.a * dt;
+    const sinceSetOff = w.time - w.setOffAt;
     // 合流の曲線の上は、曲線の長さで一定の速さに歩く（道筋の弧長の進みに直す）
     const dep = w.departure;
     const joinScale = dep ? Math.abs(dep.sJ - dep.s0) / dep.length : 1;
-    w.s += w.v * dt * joinScale;
+    if (
+      !w.brake &&
+      !dep &&
+      w.v * direction > 0 &&
+      Math.abs(remaining) <= (w.v * w.v) / (2 * DECEL)
+    )
+      w.brake = {
+        v: w.v,
+        distance: remaining,
+        // 速さを smoothstep の形で 0 にすると、進む距離は「始めの速さ × 時間 ÷ 2」
+        s: (2 * remaining) / w.v,
+        t: 0,
+      };
+    if (w.brake) {
+      const b = w.brake;
+      b.t += dt;
+      const u = Math.min(1, b.t / b.s);
+      w.v = b.v * (1 - smoothstep(0, 1, u));
+      w.a = (-6 * u * (1 - u) * b.v) / b.s;
+      w.s = w.target - b.distance * (1 - 2 * (u - u ** 3 + u ** 4 / 2));
+      if (u >= 1) w.s = w.target;
+    } else {
+      const desired =
+        direction *
+        w.speed *
+        smoothstep(SET_OFF_S[0], SET_OFF_S[1], sinceSetOff);
+      const command = THREE.MathUtils.clamp((desired - w.v) * 4, -ACCEL, ACCEL);
+      w.a += (command - w.a) * (1 - Math.exp(-ACCEL_SMOOTH * dt));
+      w.v += w.a * dt;
+      w.s += w.v * dt * joinScale;
+    }
     // 行き過ぎたら、ちょうど止まる
     if (Math.sign(w.target - w.s) !== direction) {
       w.s = w.target;
@@ -332,19 +378,37 @@ export default function TourCamera({
     if (!dep) keepY = blend;
     point.addScaledVector(w.departOffset, blend);
 
-    // 揺れ（歩く速さに比例）
-    const pace = Math.min(1, Math.abs(w.v) / WALK_SPEED);
-    w.phase += Math.PI * 2 * STEPS_PER_S * pace * dt;
+    // 体の動き: 立ち足の上を重心が越えていく（lib/tour/gait.ts）。足音も同じ歩から鳴らす
+    const speed = Math.abs(w.v);
+    const pace = Math.min(1, speed / WALK_SPEED);
+    const phaseBefore = w.phase;
+    w.phase = advanceGait(w.phase, speed, dt);
+    if (heelLanded(phaseBefore, w.phase))
+      playFootstep(footfallForce(speed, w.yawV), {
+        x: point.x,
+        z: point.z,
+        yaw: w.yaw,
+      });
+    const gait = gaitPose(w.phase, speed);
+    // 進む向き（逆に回るときは道筋の向きの反対）
+    const heading = Math.sign(w.v) || direction;
+    const fx = tangent.x * heading;
+    const fz = tangent.z * heading;
     camera.position.set(
-      point.x,
-      eyeY + Math.sin(w.phase) * BOB_CM * pace + w.departY * keepY,
-      point.z,
+      point.x + fx * gait.forward - fz * gait.right,
+      eyeY + gait.up + w.departY * keepY,
+      point.z + fz * gait.forward + fx * gait.right,
     );
 
     // 見る点: 体より先に進める（目標の作品の先へは行かない）
     const here = path.perimeterAt(w.s);
     const goal = path.perimeterAt(w.target);
-    const lead = w.lead * (LOOK_LEAD_AT_REST + (1 - LOOK_LEAD_AT_REST) * pace);
+    const turning =
+      smoothstep(0, TURN_LOOK_S, sinceSetOff) *
+      (1 - smoothstep(TURN_RELEASE_S[0], TURN_RELEASE_S[1], sinceSetOff));
+    const lead =
+      w.lead *
+      (LOOK_LEAD_AT_REST + (1 - LOOK_LEAD_AT_REST) * Math.max(pace, turning));
     const lookP =
       direction >= 0
         ? Math.min(here + lead, goal)
@@ -382,9 +446,7 @@ export default function TourCamera({
       Math.cos(w.yaw) * Math.cos(w.pitch),
     );
     camera.lookAt(look.add(camera.position));
-    camera.rotateZ(
-      THREE.MathUtils.degToRad(ROLL_DEG) * Math.sin(w.phase / 2) * pace,
-    );
+    camera.rotateZ(THREE.MathUtils.degToRad(gait.roll));
 
     // 次に着く作品と、目が動き出すか
     const ahead2 = nextStop(w.s - direction * 0.6, (direction || 1) as 1 | -1);

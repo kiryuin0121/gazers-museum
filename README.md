@@ -36,7 +36,7 @@ PC とスマートフォンのブラウザで動きます。WebGPU が使えな�
 - 次・前の作品へ: 画面端の矢印、キーボードの ← →、スマートフォンでは左右に素早くスワイプ
 - 見回す: ドラッグ
 - 前後に歩く: ホイール、ピンチ
-- BGM と入力の切り替え: 画面左下
+- 音（BGM と足音）と入力の切り替え: 画面左下
 
 作品の前に着くと、少し眺めてから一歩ずつ絵に近寄ります。次の作品へは壁に沿って歩いて向かい、近づく途中から次の絵がこちらを目で追い始めます。壁沿いに進み続けると、一周して最初の作品に戻ります。
 
@@ -201,6 +201,7 @@ bun run start
 - 額縁 "Antique Picture Frame, Green Man" by MattMakesSwords - Scans: [Sketchfab](https://sketchfab.com/3d-models/antique-picture-frame-green-man-3f8304e7a4094fd1b67f5db678edeefc)、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。4 辺に組み、伸縮・軽量化・材質の置き換えをしています。クレジットは読み込み画面にも表示しています
 - 床、壁付けの照明、予備の額縁（Fancy Picture Frame 02）、紙の質感、壁紙の柄: Poly Haven、ambientCG、Cooper Hewitt の CC0
 - BGM: ムソルグスキー「展覧会の絵」より プロムナード（Musopen の録音、パブリックドメイン）
+- 足音: Freesound の [nicotep の録音](https://freesound.org/s/804598/)（CC0）を加工
 - 顔のランドマークのモデル `face_landmarker.task`: MediaPipe（Google）、Apache License 2.0
 - 見出しのアイコン（`docs/icons/`）: [Lucide](https://lucide.dev)、ISC License
 
