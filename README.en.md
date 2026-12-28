@@ -36,7 +36,7 @@ When loading finishes, you are standing in front of the Mona Lisa. Choose the ca
 - Next or previous work: the arrows at the screen edges, the ← → keys, or a quick left/right swipe on a phone
 - Look around: drag
 - Step forward or back: mouse wheel or pinch
-- Music and input mode: bottom left of the screen
+- Sound (music and footsteps) and input mode: bottom left of the screen
 
 When you arrive at a work, the view pauses on it for a moment, then walks you closer one step at a time. To reach the next work you walk along the wall, and the next painting starts following you with its eyes while you are still on the way. Keep going along the walls and you come back around to the first work.
 
@@ -201,6 +201,7 @@ The source code is under the [MIT License](LICENSE). The bundled assets are not 
 - Frame: "Antique Picture Frame, Green Man" by MattMakesSwords - Scans, [Sketchfab](https://sketchfab.com/3d-models/antique-picture-frame-green-man-3f8304e7a4094fd1b67f5db678edeefc), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Duplicated into a four-sided frame, stretched, simplified and given new materials. The credit is also shown on the loading screen
 - Floor, wall lights, spare frame (Fancy Picture Frame 02), paper texture, wallpaper pattern: CC0 from Poly Haven, ambientCG and Cooper Hewitt
 - Music: Promenade from Mussorgsky's Pictures at an Exhibition (Musopen recording, public domain)
+- Footsteps: edited from [recordings by nicotep](https://freesound.org/s/804598/) on Freesound (CC0)
 - Face landmark model `face_landmarker.task`: MediaPipe (Google), Apache License 2.0
 - Heading icons (`docs/icons/`): [Lucide](https://lucide.dev), ISC License
 

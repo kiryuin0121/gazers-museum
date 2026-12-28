@@ -4,9 +4,11 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import * as THREE from "three/webgpu";
 import { diag } from "@/lib/diag";
+import { playFootstep } from "@/lib/footsteps";
 import { FLOOR_Y, VIEWER_EYE_HEIGHT_CM } from "@/lib/galleryRoom";
 import {
   type ApproachPlan,
+  landedSteps,
   minJerk,
   planApproach,
   sampleApproach,
@@ -91,6 +93,14 @@ const EYE_ONLY_DEG = 15;
 const HEAD_TURN_S = 0.6;
 // 操作でやめたとき、揺れと身を乗り出した分を戻す速さ（1 秒あたり）
 const RELEASE_OMEGA = 8;
+// 足音の強さ: 近寄る途中の歩（作品の間を歩くときより弱い）。最後の歩は、ほぼ止まってから足をそっとそろえるので鳴らさない
+const APPROACH_STEP_FORCE = 0.45;
+// ホイール・ピンチで自分から前後に歩いたときの足音: 歩幅（cm）、次の足音までの最短の間（秒）、強さ、
+// 指を離してから歩いているとみなす時間（ミリ秒）。頭を回して体が引き戻されるだけのときは鳴らさない
+const MANUAL_STRIDE_CM = 50;
+const MANUAL_STEP_MIN_S = 0.6;
+const MANUAL_STEP_FORCE = 0.4;
+const MANUAL_ACTIVE_MS = 700;
 // 止まる位置: 顔の横の位置へ寄せる割合と、揺らぎ（cm、±）
 const FACE_ALIGN = 0.5;
 const SIDE_JITTER_CM = 5;
@@ -197,6 +207,8 @@ export default function StandingViewer({
   // 手を離したあとの慣性の速さ（raw に足す）
   const fling = useRef<Pose>({ yaw: 0, pitch: 0, distance: 0 });
   const state = useRef({ pointers: 0, wheelAt: 0, pinned });
+  // ホイール・ピンチで歩いた足音: 最後の足音から動いた距離（cm）と時間（秒）、最後に操作した時刻
+  const stride = useRef({ moved: 0, since: 0, activeAt: -1e9 });
   const approach = useRef(
     newApproach(false, distanceCm, distanceCm, 0, { right: 0, up: 0 }),
   );
@@ -425,6 +437,12 @@ export default function StandingViewer({
   useFrame((_, frameDelta) => {
     const dt = Math.min(frameDelta, 0.1);
     const s = state.current;
+    // 足音の反射に使う、今いる所と体の向き（絵の方を向く）
+    const listener = () => ({
+      x: camera.position.x,
+      z: camera.position.z,
+      yaw: view.yaw + Math.PI,
+    });
 
     // 近寄る動き: 入場してから（モーダルの裏では動かない）
     const ap = approach.current;
@@ -447,7 +465,11 @@ export default function StandingViewer({
         };
       }
     } else if (ap.phase === "move" && ap.plan) {
+      const landed = landedSteps(ap.plan, ap.t);
       ap.t += dt;
+      const now = landedSteps(ap.plan, ap.t);
+      if (now > landed && now < ap.plan.steps)
+        playFootstep(APPROACH_STEP_FORCE, listener());
       const sample = sampleApproach(ap.plan, ap.t);
       const distance = ap.from + (ap.to - ap.from) * sample.forward;
       // 歩きの細かい動きが消えないように、ばねを通さずに置く（操作を始めれば、ここから操作が続く）
@@ -482,6 +504,7 @@ export default function StandingViewer({
     const dragging = s.pointers > 0;
     const wheeling = performance.now() - s.wheelAt <= WHEEL_SETTLE_MS;
 
+    const distanceBefore = current.current.distance;
     for (const axis of AXES) {
       const holding =
         axis === "distance" ? dragging || wheeling : s.pointers === 1;
@@ -527,6 +550,22 @@ export default function StandingViewer({
     }
 
     const c = current.current;
+    // ホイール・ピンチで歩いた足音。範囲の外へゴムで引っぱった分は、歩いたことにしない
+    const [nearest, farthest] = rangeOf("distance", c);
+    const st = stride.current;
+    st.since += dt;
+    if (s.pointers === 2 || wheeling) st.activeAt = performance.now();
+    if (performance.now() - st.activeAt < MANUAL_ACTIVE_MS) {
+      st.moved += Math.abs(
+        THREE.MathUtils.clamp(c.distance, nearest, farthest) -
+          THREE.MathUtils.clamp(distanceBefore, nearest, farthest),
+      );
+      if (st.moved >= MANUAL_STRIDE_CM && st.since >= MANUAL_STEP_MIN_S) {
+        playFootstep(MANUAL_STEP_FORCE, listener());
+        st.moved = 0;
+        st.since = 0;
+      }
+    } else st.moved = 0;
     // 壁の法線（手前向き）に沿って立つ。目の高さは一定。近寄ったときの横のずれと揺れは壁に沿った向き（右が正）に、
     // 身を乗り出した分は前と下に足す
     const nx = Math.sin(view.yaw);

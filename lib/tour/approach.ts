@@ -15,13 +15,14 @@
 // 体重を立ち足へ移す時間（秒）と、そのときの横の寄り（1 歩目の左右の揺れに対する割合）
 const WEIGHT_SHIFT_S = 0.45;
 const WEIGHT_SHIFT_SWAY = 0.6;
-// 歩幅の目安（cm）、1 歩の時間（秒）と揺らぎ（割合）、歩数の上限
-const STEP_CM = 30;
-const STEP_S = 0.68;
+// 歩幅の目安（cm）、1 歩の時間（秒）と揺らぎ（割合）、歩数の上限。
+// 90cm ほど寄るのに 30cm の小股で 3 歩かけると、足音がせわしなく不自然だった（2026-12-28）。ゆっくり歩く人の歩幅と歩調にそろえた
+const STEP_CM = 42;
+const STEP_S = 0.85;
 const STEP_JITTER = 0.04;
 const MAX_STEPS = 4;
-// 歩幅の下限（cm）。これより細かい歩に分けるなら、1 歩をゆっくり踏み出す（30cm ほど寄る人は 1 歩で寄る）
-const MIN_STEP_CM = 24;
+// 歩幅の下限（cm）。これより細かい歩に分けるなら、1 歩をゆっくり踏み出す（40cm ほど寄る人は 1 歩で寄る）
+const MIN_STEP_CM = 36;
 // 前への速さの最大（cm/s）。超えるなら歩数を増やし、それでも超えるなら歩く時間を延ばす。歩く TourCamera は 80cm/s
 const PEAK_SPEED = 72;
 // 速さの上がり・下がりにかける長さ（歩数）。1 歩の中の前への速さの上下（割合。遅く歩くほど位置と速さのエネルギーの交換は小さい）
@@ -203,6 +204,14 @@ export function planApproach(
   plan.leanStart = WEIGHT_SHIFT_S + plan.walkS + SETTLE_S + pause;
   plan.endS = plan.leanStart + leanS;
   return plan;
+}
+
+// 時刻 t までに着いた足の数（足音に使う。足が着くのは各歩の終わり）
+export function landedSteps(plan: ApproachPlan, t: number): number {
+  const tw = t - WEIGHT_SHIFT_S;
+  let n = 0;
+  while (n < plan.steps && tw >= plan.stepStart[n + 1]) n++;
+  return n;
 }
 
 export function sampleApproach(plan: ApproachPlan, t: number): ApproachSample {
