@@ -30,7 +30,7 @@ export default function LoadingScreen() {
         pointerEvents: ready ? "none" : "auto",
       }}
     >
-      <p>展示室の準備をしています・・・</p>
+      <p>展示室の準備をしています</p>
       <Credits />
     </div>
   );
