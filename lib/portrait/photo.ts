@@ -67,26 +67,81 @@ export function measureFace(face: Raster) {
   return { brightness, sharpness: Math.sqrt(detail / count) / brightness };
 }
 
+// 写真の条件。guide: カメラで撮るときに、良い写真へ案内する条件。
+// accept: これより悪いと描けない条件（選んだ写真、自分で撮ったとき、案内の条件がそろわないまま時間がたったとき）
+const CONDITIONS = {
+  guide: {
+    // 顔の高さ（px）と、画面の高さに占める割合の下限・上限
+    facePx: 200,
+    far: 0.24,
+    near: 0.66,
+    // 顔のまわりの余白（顔の高さに対する割合）。上は髪の分
+    top: 0.2,
+    room: 0.1,
+    // 鼻の先の、顔の真ん中からのずれ、頭の傾き（ラジアン）
+    turned: 0.14,
+    tilted: 0.2,
+    // 目の開き。目の細い人や、笑った目を「閉じている」にしないよう、ほとんど閉じたときだけ
+    open: 0.09,
+    dark: 0.12,
+    bright: 0.95,
+    sharp: 0.018,
+  },
+  accept: {
+    facePx: 140,
+    far: 0,
+    near: 0.95,
+    top: 0.05,
+    room: 0,
+    turned: 0.22,
+    tilted: 0.4,
+    open: 0.05,
+    dark: 0.05,
+    bright: 0.99,
+    sharp: 0.008,
+  },
+};
+export type PhotoCondition = keyof typeof CONDITIONS;
+
+const faceHeight = (p: FacePoints) => distance(p, FACE.forehead, FACE.chin);
+
+// 描く人の顔（一番大きく写った顔）。同じくらい大きな顔がほかにもあれば、だれを描くか決められない
+export function mainFace(faces: FacePoints[]): {
+  points: FacePoints | null;
+  others: boolean;
+} {
+  const [points, second] = [...faces].sort(
+    (a, b) => faceHeight(b) - faceHeight(a),
+  );
+  return {
+    points: points ?? null,
+    others: !!second && faceHeight(second) > 0.6 * faceHeight(points),
+  };
+}
+
 export function findIssue(
   faces: FacePoints[],
   size: { width: number; height: number },
   measured: { brightness: number; sharpness: number } | null,
+  condition: PhotoCondition,
 ): PhotoIssue | null {
-  if (faces.length === 0) return "none";
-  if (faces.length > 1) return "many";
-  const p = faces[0];
-  const faceHeight = distance(p, FACE.forehead, FACE.chin);
-  // 顔の高さが 260px 無いと、目の形やほくろが写らない
-  if (faceHeight < Math.max(260, size.height * 0.28)) return "far";
+  const limit = CONDITIONS[condition];
+  const { points: p, others } = mainFace(faces);
+  if (!p) return "none";
+  if (others) return "many";
+  const height = faceHeight(p);
+  // 顔が小さいと、目の形やほくろが写らない
+  if (height < Math.max(limit.facePx, size.height * limit.far)) return "far";
   // 近いほど、鼻が大きく輪郭が細く写る
-  if (faceHeight > size.height * 0.62) return "near";
+  if (height > size.height * limit.near) return "near";
   const [fx, fy] = point(p, FACE.forehead);
   const [, cy] = point(p, FACE.chin);
   const [lx] = point(p, FACE.imageLeft);
   const [rx] = point(p, FACE.imageRight);
-  const room = faceHeight * 0.12;
+  const room = height * limit.room;
   if (
-    fy < faceHeight * 0.2 ||
+    fx < 0 ||
+    fy < height * limit.top ||
     cy > size.height - room ||
     lx < room ||
     rx > size.width - room
@@ -94,19 +149,17 @@ export function findIssue(
     return "outside";
   const [nx] = point(p, FACE.noseTip);
   // 正面: 鼻の先が、顔の左右の端の真ん中にある
-  if (Math.abs((nx - lx) / (rx - lx) - 0.5) > 0.12) return "turned";
+  if (Math.abs((nx - lx) / (rx - lx) - 0.5) > limit.turned) return "turned";
   const [ax, ay] = point(p, EYES.imageLeft.outer);
   const [bx, by] = point(p, EYES.imageRight.outer);
-  if (Math.abs(Math.atan2(by - ay, bx - ax)) > 0.17) return "tilted";
-  // 目の細い人を「閉じている」にしないよう、ほとんど閉じたときだけ
+  if (Math.abs(Math.atan2(by - ay, bx - ax)) > limit.tilted) return "tilted";
   const open =
     distance(p, 159, 145) / distance(p, 33, 133) +
     distance(p, 386, 374) / distance(p, 263, 362);
-  if (open / 2 < 0.11) return "closed";
-  if (fx < 0) return "outside";
+  if (open / 2 < limit.open) return "closed";
   if (!measured) return null;
-  if (measured.brightness < 0.16) return "dark";
-  if (measured.brightness > 0.9) return "bright";
-  if (measured.sharpness < 0.022) return "blurry";
+  if (measured.brightness < limit.dark) return "dark";
+  if (measured.brightness > limit.bright) return "bright";
+  if (measured.sharpness < limit.sharp) return "blurry";
   return null;
 }

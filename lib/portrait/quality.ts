@@ -16,7 +16,8 @@ export type QualityReport = {
 };
 
 // 顔の内側の比。写真は腕の長さの距離から広角で撮られ、輪郭や額は絵と写り方が違うので、
-// 目・鼻・口の近くの、写り方の差が小さい比だけを使う
+// 目・鼻・口の近くの、写り方の差が小さい比だけを使う。
+// 似ているかは、サーバーの自動の判定が見て決めている。ここでは、顔のつくりが明らかに違う絵だけを落とす
 const PROPORTIONS: {
   name: string;
   limit: number;
@@ -32,22 +33,22 @@ const PROPORTIONS: {
   const eyeOpen = (p: FacePoints) =>
     (distance(p, 159, 145) + distance(p, 386, 374)) / 2;
   return [
-    { name: "目の幅", limit: 0.15, measure: (p) => eyeWidth(p) / apart(p) },
+    { name: "目の幅", limit: 0.25, measure: (p) => eyeWidth(p) / apart(p) },
     // 目の開きは小さな値なので、わずかな描き方の差で大きく変わる
-    { name: "目の開き", limit: 0.4, measure: (p) => eyeOpen(p) / eyeWidth(p) },
+    { name: "目の開き", limit: 0.6, measure: (p) => eyeOpen(p) / eyeWidth(p) },
     {
       name: "鼻の幅",
-      limit: 0.2,
+      limit: 0.32,
       measure: (p) => distance(p, FACE.noseLeft, FACE.noseRight) / apart(p),
     },
     {
       name: "口の幅",
-      limit: 0.2,
+      limit: 0.32,
       measure: (p) => distance(p, FACE.mouthLeft, FACE.mouthRight) / apart(p),
     },
     {
       name: "鼻から顎",
-      limit: 0.2,
+      limit: 0.32,
       measure: (p) => distance(p, FACE.noseTip, FACE.chin) / apart(p),
     },
   ];

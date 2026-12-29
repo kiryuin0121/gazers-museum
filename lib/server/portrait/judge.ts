@@ -1,11 +1,13 @@
 import { type ImageFile, lookAt } from "./openai";
 
-// 写真と絵を並べて見る、自動の目利き。確認画面の代わりになるので、迷ったら落とす側に倒す。
+// 写真と絵を並べて見る、自動の目利き。
+// 写真は、描けないとはっきり分かるものだけを断る（迷ったら通す）。絵は厳しく見て、描き直しの指示を出させる。
 // 直す所（fixes）は、次の 1 枚のプロンプトにそのまま入れられる英語の短い文で答えさせる
 
 export type PhotoCheck = {
-  // 写真の人が 18 歳以上に見えるか（迷ったら false）
-  adult: boolean;
+  // 子どもだとはっきり分かるか。18 歳以上であることは本人が申告しているので、若く見えるだけなら false
+  // （迷ったら断る基準では、22 歳の人が 18 歳未満とみなされて描けなかった。2026-12-30）
+  child: boolean;
   onePerson: boolean;
   // 画面や印刷物の顔、作り物の顔ではなく、その場の人を撮った写真か
   livePhoto: boolean;
@@ -38,15 +40,20 @@ export async function checkPhotos(
     model,
     signal,
     name: "photo_check",
-    instructions:
-      "You check photographs that a museum visitor took of themselves for a painted portrait. Answer only what is asked; never identify the person. adult: true only if the person clearly looks 18 or older; if in doubt, false. onePerson: every photograph shows exactly one main person and it is the same person. livePhoto: the photograph shows a real person, not a screen, a print, a drawing, a mask or a statue. usable: the whole face from chin to hairline is visible, in focus and not covered by a hand, mask or sunglasses.",
+    instructions: [
+      "You check photographs that a museum visitor took of themselves for a painted portrait. Answer only what is asked; never identify the person. These are casual selfies, not passport photographs: refuse only what plainly cannot be painted, and let every doubtful case pass.",
+      "child: the visitor has declared that they are 18 or older, and many adults look much younger than they are. true only if the person is unmistakably a child or a young teenager. A youthful or round face, smooth skin, no facial hair, a slim build, casual clothes or a uniform are not reasons. If the person could be a young adult, answer false.",
+      "onePerson: one person is clearly the subject. Strangers or pictures in the background do not matter. False only if two people share the photograph equally, or if several photographs clearly show different people.",
+      "livePhoto: false only if the photograph is plainly of a screen, a print, a drawing, a doll, a mask or a statue. Mirror selfies, strong make-up, beauty filters and webcam noise are fine.",
+      "usable: false only if a painter could not tell what the face looks like: the eyes, the nose or the mouth is hidden by a hand, a mask, dark sunglasses or hair, or is lost in darkness or blur. Clear glasses, a fringe over the forehead, a beard, a hat or headscarf, uneven light, slight blur and a slight turn of the head are fine.",
+    ].join("\n"),
     images: photos.map((image, i) => ({ label: `Photograph ${i + 1}`, image })),
     schema: {
       type: "object",
       additionalProperties: false,
-      required: ["adult", "onePerson", "livePhoto", "usable"],
+      required: ["child", "onePerson", "livePhoto", "usable"],
       properties: {
-        adult: { type: "boolean" },
+        child: { type: "boolean" },
         onePerson: { type: "boolean" },
         livePhoto: { type: "boolean" },
         usable: { type: "boolean" },
@@ -117,6 +124,7 @@ export async function checkPortrait(
   });
 }
 
+// 直さずに展示できる絵か
 export function passes(check: PortraitCheck): boolean {
   return (
     check.likeness === "same_person" &&
@@ -126,5 +134,19 @@ export function passes(check: PortraitCheck): boolean {
     check.paintedFace &&
     check.gazeAtViewer &&
     check.eyesClear
+  );
+}
+
+// 上限の枚数を描いても、直す所が残ったとき: 展示してよい絵なら、その良さ（大きいほど良い）。
+// 別人に見える絵と、目を動かせない絵は展示しない（null）
+export function merit(check: PortraitCheck): number | null {
+  if (check.likeness === "different" || !check.gazeAtViewer || !check.eyesClear)
+    return null;
+  return (
+    (check.likeness === "same_person" ? 4 : 0) +
+    (check.sameHair ? 1.5 : 0) +
+    (check.sameFullness ? 1.5 : 0) +
+    (check.paintedFace ? 1 : 0) -
+    check.defects.length
   );
 }

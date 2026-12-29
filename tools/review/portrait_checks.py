@@ -3,7 +3,9 @@
 - カメラ: 架空の人物の画像を映像にして流し、条件がそろうと自動で撮れるか
 - 送った物: JPEG で、撮影の情報（EXIF）が無く、顔のまわりだけか
 - 失敗の案内、制作の取りやめ、開き直しても残るか、外して消せるか
+- 最初に立つのはモナリザの前で、どの絵の前でも、ボタンを押すと額縁の前まで歩いて行くか
 - 撮影の画面を開いている間、矢印キーで歩き出さないか
+- 描ける写真（顔が小さめ、少し傾いた写真など）を断らないか
 
 使い方: python tools/review/portrait_checks.py <写真.png> <描いた頭部.png>
 """
@@ -22,7 +24,7 @@ from playwright.async_api import async_playwright
 
 BASE = os.environ.get("BASE_URL", "http://localhost:3000")
 FAILURES = {
-    "minor": "18 歳以上と判断できず",
+    "minor": "自動の年齢確認を通らなかった",
     "photo": "この写真からは描けませんでした",
     "likeness": "似た絵になりませんでした",
     "limit": "今日の受け付けは終わりました",
@@ -82,8 +84,8 @@ async def main():
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)[:300]))
 
-            async def enter():
-                await page.goto(f"{BASE}/?stop=visitor-portrait", wait_until="commit")
+            async def enter(query="perf&stop=visitor-portrait"):
+                await page.goto(f"{BASE}/?{query}", wait_until="commit")
                 await page.wait_for_selector("html[data-scene-ready]", timeout=60000, state="attached")
                 await page.get_by_role("button", name="マウスで鑑賞する").click(timeout=15000)
 
@@ -91,12 +93,27 @@ async def main():
                 await page.get_by_role("button", name="肖像を描く").or_(page.get_by_role("button", name="描き直す")).click()
                 await page.get_by_role("checkbox").check()
 
-            await enter()
+            place = "() => window.__tour.walking ? null : window.__tour.stopIds[window.__tour.approaching]"
+            arrived = "() => !window.__tour.walking && window.__tour.stopIds[window.__tour.approaching] === 'visitor-portrait'"
+
+            # 最初はモナリザの前。ボタンを押すと、画面が開き、後ろで額縁の前まで歩く
+            await enter("perf")
+            report("最初に立つのはモナリザの前", await page.evaluate(place) == "mona-lisa")
+            await page.mouse.move(300, 300)
+            await page.get_by_role("button", name="あなたの肖像を描く").click()
+            await page.wait_for_timeout(500)
+            report("押すと画面が開き、歩き出す", await page.get_by_role("dialog").is_visible() and await page.evaluate("window.__tour.walking"))
+            await page.keyboard.press("ArrowRight")
+            await page.wait_for_function(arrived, timeout=20000)
+            await page.wait_for_timeout(400)
+            report("額縁の前に着く（途中の矢印キーは効かない）", await page.evaluate(place) == "visitor-portrait" and await page.get_by_role("dialog").is_visible())
+            await page.keyboard.press("Escape")
+
             # 撮影の画面を開いている間は歩き出さない
             await ask()
             await page.keyboard.press("ArrowRight")
             await page.wait_for_timeout(600)
-            report("画面を開いている間は歩かない", await page.get_by_role("dialog").is_visible())
+            report("画面を開いている間は歩かない", await page.get_by_role("dialog").is_visible() and not await page.evaluate("window.__tour.walking"))
             await page.keyboard.press("Escape")
             await page.wait_for_timeout(300)
             report("Escape で閉じ、その場に居る", await page.get_by_role("button", name="あなたの肖像を描く").is_visible())
@@ -122,6 +139,43 @@ async def main():
             report("顔の無い写真は、送らずに断る", len(sent) == count)
             await page.get_by_role("button", name="やめる").click()
 
+            # 描ける写真は断らない: 顔が小さい、傾いている、暗い、奥に別の人がいる
+            person = Image.open(photo).convert("RGB")
+            wide = Image.new("RGB", (2400, 3000), (120, 116, 110))
+            wide.paste(person.resize((640, 800)), (880, 700))
+            crowd = Image.new("RGB", (1600, 1280), (120, 116, 110))
+            crowd.paste(person.resize((1024, 1280)), (0, 0))
+            crowd.paste(person.resize((400, 500)), (1150, 200))
+            casual = {
+                "顔が小さい": wide,
+                "傾いた": person.rotate(16, fillcolor=(120, 116, 110)),
+                "暗い": person.point(lambda v: int(v * 0.35)),
+                "奥に人がいる": crowd,
+            }
+            reply.update(lines=[{"type": "rejected", "reason": "failed"}])
+            for name, image in casual.items():
+                file = Path(folder) / "casual.png"
+                image.save(file)
+                count = len(sent)
+                await ask()
+                await page.locator("input[type=file]").set_input_files(str(file))
+                try:
+                    await page.get_by_role("dialog").wait_for(state="hidden", timeout=10000)
+                    await page.wait_for_timeout(300)
+                    report(f"{name}写真も受け付ける", len(sent) == count + 1)
+                except Exception:
+                    report(f"{name}写真も受け付ける", False, await page.get_by_role("alert").inner_text())
+                    await page.keyboard.press("Escape")
+
+            # 自分で撮る
+            count = len(sent)
+            await ask()
+            await page.get_by_role("button", name="カメラで撮る").click()
+            await page.get_by_role("button", name="撮る", exact=True).click(timeout=20000)
+            await page.get_by_role("dialog").wait_for(state="hidden", timeout=5000)
+            await page.wait_for_timeout(500)
+            report("「撮る」を押して撮れる", len(sent) == count + 1)
+
             # 取りやめ
             reply.update(lines=[painted], wait=4)
             await ask()
@@ -144,6 +198,13 @@ async def main():
             start = body.find(b"\xff\xd8\xff")
             jpeg = Image.open(io.BytesIO(body[start:]))
             report("送った写真に撮影の情報が無い", len(jpeg.getexif()) == 0 and b"Exif" not in body, f"{jpeg.size} {len(body) // 1024}KB")
+
+            # ほかの絵の前からは、見に行ける
+            await enter("perf")
+            await page.mouse.move(300, 300)
+            await page.get_by_role("button", name="あなたの肖像を見に行く").click(timeout=15000)
+            await page.wait_for_function(arrived, timeout=20000)
+            report("「見に行く」で額縁の前へ歩く", await page.get_by_role("dialog").count() == 0)
 
             # 開き直しても残る → 外して消す → もう出ない
             await enter()
@@ -194,7 +255,7 @@ async def main():
                 await enter()
                 try:
                     await page.get_by_text("前に描いた絵を開けませんでした").wait_for(timeout=20000)
-                    report(f"{name}があっても展示室が開く", await page.locator("canvas").is_visible() and await button.is_visible())
+                    report(f"{name}があっても展示室が開く", await page.locator("canvas").first.is_visible() and await button.is_visible())
                 except Exception:
                     report(f"{name}があっても展示室が開く", False)
 

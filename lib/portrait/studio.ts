@@ -1,4 +1,5 @@
 import { MODEL_PATH, WASM_BASE } from "@/lib/tracking/faceTracker";
+import type { PhotoCondition } from "./photo";
 import type { BuildResult, LookResult, StudioRequest } from "./studioWorker";
 
 // studioWorker.ts への窓口。初めて使うときに Worker を立て、使い終わったら閉じる
@@ -50,9 +51,14 @@ export class Studio {
     });
   }
 
-  async look(image: ImageBitmap): Promise<LookResult> {
+  async look(
+    image: ImageBitmap,
+    condition: PhotoCondition,
+  ): Promise<LookResult> {
     await this.ready;
-    return (await this.ask({ type: "look", image }, [image])) as LookResult;
+    return (await this.ask({ type: "look", image, condition }, [
+      image,
+    ])) as LookResult;
   }
 
   async build(input: Omit<Extract<StudioRequest, { type: "build" }>, "type">) {

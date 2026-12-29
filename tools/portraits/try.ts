@@ -46,6 +46,7 @@ for await (const event of paintVisitor(
   },
   undefined,
   undefined,
+  undefined,
   async (png, attempt) => writeFile(`${OUT}/${name}-${attempt}.png`, png),
 ))
   if (event.type !== "painted") console.log(JSON.stringify(event));

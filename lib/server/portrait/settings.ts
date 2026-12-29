@@ -7,7 +7,7 @@ export type PortraitSettings = {
   judgeModel: string;
   // 1 回の利用で作る枚数の上限（描き直しも数える）
   maxImages: number;
-  // 1 日に受け付ける回数の上限（全員の合計と、同じ接続元）
+  // 1 日に描く回数の上限（全員の合計と、同じ接続元）。写真の確認で断った分は数えない
   perDay: number;
   perClientPerDay: number;
 };
@@ -25,7 +25,7 @@ export function portraitSettings(): PortraitSettings {
     judgeModel: process.env.PORTRAIT_JUDGE_MODEL ?? "gpt-6.3-astra",
     maxImages: count("PORTRAIT_MAX_IMAGES", 2),
     perDay: count("PORTRAIT_PER_DAY", 20),
-    perClientPerDay: count("PORTRAIT_PER_CLIENT_PER_DAY", 5),
+    perClientPerDay: count("PORTRAIT_PER_CLIENT_PER_DAY", 10),
   };
 }
 

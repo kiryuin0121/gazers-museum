@@ -14,6 +14,7 @@ import {
   sampleApproach,
 } from "@/lib/tour/approach";
 import { springStep } from "@/lib/tour/motion";
+import { tourRuntime } from "@/lib/tour/runtime";
 import {
   CORNER_MARGIN_DEG,
   farthestInRoom,
@@ -410,6 +411,8 @@ export default function StandingViewer({
 
   const forward = useRef(new THREE.Vector3());
   useFrame((_, frameDelta) => {
+    // 歩き出したフレームでは、カメラは歩く側（TourCamera）が動かす
+    if (tourRuntime.walking) return;
     const dt = Math.min(frameDelta, 0.1);
     const s = state.current;
     // 足音の反射に使う、今いる所と体の向き（絵の方を向く）

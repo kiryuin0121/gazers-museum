@@ -5,7 +5,13 @@ import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 import { type BuiltPortrait, buildPortrait } from "./build";
 import type { PublicCostume } from "./costume";
 import { FACE, type FacePoints, point } from "./faceMesh";
-import { findIssue, measureFace, type PhotoIssue } from "./photo";
+import {
+  findIssue,
+  mainFace,
+  measureFace,
+  type PhotoCondition,
+  type PhotoIssue,
+} from "./photo";
 import { encodePng } from "./png";
 import { fromRgba8, plane, type Raster, toRgba8 } from "./raster";
 
@@ -17,7 +23,7 @@ scope.import = (url: string) => import(/* webpackIgnore: true */ url);
 
 export type StudioRequest =
   | { type: "init"; wasmBase: string; modelPath: string }
-  | { type: "look"; image: ImageBitmap }
+  | { type: "look"; image: ImageBitmap; condition: PhotoCondition }
   | {
       type: "build";
       id: string;
@@ -66,7 +72,7 @@ async function answer(request: StudioRequest) {
     });
     return null;
   }
-  if (request.type === "look") return look(request.image);
+  if (request.type === "look") return look(request.image, request.condition);
   return build(request);
 }
 
@@ -110,11 +116,11 @@ function pixels(
   );
 }
 
-function look(image: ImageBitmap): LookResult {
+function look(image: ImageBitmap, condition: PhotoCondition): LookResult {
   const faces = detect(image);
   let measured: ReturnType<typeof measureFace> | null = null;
-  if (faces.length === 1) {
-    const p = faces[0];
+  const { points: p } = mainFace(faces);
+  if (p) {
     const [left] = point(p, FACE.imageLeft);
     const [right] = point(p, FACE.imageRight);
     const [, top] = point(p, FACE.forehead);
@@ -133,9 +139,9 @@ function look(image: ImageBitmap): LookResult {
         ),
       );
   }
-  const issue = findIssue(faces, image, measured);
+  const issue = findIssue(faces, image, measured, condition);
   image.close();
-  return { issue, points: faces[0] ?? null };
+  return { issue, points: p };
 }
 
 async function build(

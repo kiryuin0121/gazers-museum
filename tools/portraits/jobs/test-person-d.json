@@ -1,0 +1,11 @@
+{
+  "label": "試験用の架空の人物 d（若く見える大人）",
+  "out": "assets-src/portraits/people/d.png",
+  "size": "1024x1280",
+  "quality": "high",
+  "images": [],
+  "prompt": [
+    "A casual smartphone selfie photograph taken at arm's length, unretouched, ordinary phone front camera, slight wide-angle distortion, visible skin texture and small asymmetries. A fictional adult who does not resemble any real or famous person.",
+    "A Japanese man, 22 years old, a university student, who looks youthful for his age: slim, clean-shaven, smooth skin, round cheeks, black hair with a long fringe that covers the eyebrows, thin black-framed glasses. Plain white T-shirt. Neutral face, lips closed, eyes looking into the lens. Evening, a small room lit unevenly by a desk lamp."
+  ]
+}

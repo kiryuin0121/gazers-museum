@@ -1,5 +1,10 @@
 import type { FacePoints } from "./faceMesh";
-import { PHOTO_SIZE, type PhotoIssue, photoCrop } from "./photo";
+import {
+  PHOTO_SIZE,
+  type PhotoCondition,
+  type PhotoIssue,
+  photoCrop,
+} from "./photo";
 import type { Studio } from "./studio";
 
 export type CapturedPhoto = { photo: Blob; points: FacePoints };
@@ -39,6 +44,7 @@ export function videoSource(video: HTMLVideoElement): Source {
 export async function capture(
   studio: Studio,
   source: Source,
+  condition: PhotoCondition,
 ): Promise<CaptureResult> {
   const scale = Math.min(1, MAX_SOURCE / Math.max(source.width, source.height));
   // 映像は動き続けるので、調べる 1 コマを先に写し取る
@@ -49,7 +55,10 @@ export async function capture(
     .getContext("2d")
     ?.drawImage(source.image, 0, 0, frame.width, frame.height);
   source.close?.();
-  const { issue, points } = await studio.look(await createImageBitmap(frame));
+  const { issue, points } = await studio.look(
+    await createImageBitmap(frame),
+    condition,
+  );
   if (issue || !points) return { issue: issue ?? "none", captured: null };
 
   const box = photoCrop(points, frame.width, frame.height);

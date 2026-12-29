@@ -7,6 +7,7 @@ import {
   fileSource,
 } from "@/lib/portrait/capture";
 import { costumes } from "@/lib/portrait/costume";
+import { useTourStore } from "@/lib/tour/runtime";
 import {
   startCameraInput,
   startPointerInput,
@@ -25,6 +26,8 @@ export default function PortraitPanel() {
   const close = usePortraitStore((state) => state.setPanelOpen);
   const start = usePortraitStore((state) => state.start);
   const hung = usePortraitStore((state) => state.hung !== null);
+  // 額縁の前へ歩いている間は、後ろの展示室を暗くしすぎない
+  const walking = useTourStore((state) => state.walking);
   const [step, setStep] = useState<"consent" | "camera">("consent");
   const [agreed, setAgreed] = useState(false);
   const [costumeId, setCostumeId] = useState(costumes[0].id);
@@ -66,7 +69,11 @@ export default function PortraitPanel() {
     setReading(true);
     setMessage(null);
     try {
-      const result = await capture(openStudio(), await fileSource(chosen));
+      const result = await capture(
+        openStudio(),
+        await fileSource(chosen),
+        "accept",
+      );
       if (result.issue === null) return send(result.captured);
       setMessage(`${FILE_ISSUES[result.issue]}。別の写真を選んでください`);
     } catch {
@@ -76,7 +83,11 @@ export default function PortraitPanel() {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 px-4">
+    <div
+      className={`fixed inset-0 z-40 flex items-center justify-center px-4 transition-colors duration-1000 ${
+        walking ? "bg-black/20" : "bg-black/60"
+      }`}
+    >
       <div
         ref={panel}
         role="dialog"
@@ -93,7 +104,7 @@ export default function PortraitPanel() {
             <p className="text-sm leading-relaxed">
               正面の写真 1 枚をもとに、
               {costumes.find((c) => c.id === costumeId)?.label}
-              の姿をしたあなたを油絵に描き、この額縁に入れます。1〜4
+              の姿をしたあなたを油絵に描き、この美術館の額縁に掛けます。1〜4
               分かかります。待つ間は、ほかの絵を見て回れます。このページを閉じると、制作は止まります。
               {hung && "新しい絵が出来ると、今の絵は消えます。"}
             </p>
@@ -125,7 +136,7 @@ export default function PortraitPanel() {
               </li>
               <li>この美術館のサーバーには、写真も絵も保存しません</li>
               <li>
-                出来た絵は、このブラウザの中だけに保存します。ほかの来館者には見えません。額縁の前でいつでも消せます
+                出来た絵は、このブラウザに保存します。ほかの来館者には見えません。ブラウザの絵は、額縁の前でいつでも消せます
               </li>
             </ul>
             <label className="flex items-start gap-3 text-sm">
@@ -155,7 +166,7 @@ export default function PortraitPanel() {
             >
               カメラで撮る
               <span className="mt-1 block text-white/60 text-xs">
-                枠に顔が合うと自動で撮り、そのまま送ります
+                顔が写ると自動で撮り、そのまま送ります。「撮る」を押しても撮れます
               </span>
             </button>
             <button

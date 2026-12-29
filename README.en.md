@@ -80,7 +80,7 @@ These layers are generated from the paintings in Python (`tools/paintings/eye_la
 
 The main gallery is about 10 m × 7 m, based on the dimensions and hanging of real museums. The three moving-eye works have wide space on either side, like the Mona Lisa at the Louvre. The wallpaper, backing panels and baseboards are all in blues, leaving the gold frames as the only accent. The room is kept dim, spotlights light the paintings, and everything except the current work is blurred with depth of field.
 
-Stepping over the threshold leads to a neighbouring room, about 7 m × 9 m, hung with two portraits of women and Dutch landscapes. The threshold at its far end leads back to the entrance of the first gallery. There is no corridor joining the two rooms into a ring: as the viewer passes the second of the two portraits, the room and the viewer are rotated 180° together. Neither threshold is on screen there, so the switch cannot be seen. Walking position and head direction are computed in a continuous coordinate system that never rotates, and converted to room coordinates only when placing the camera.
+Stepping over the threshold leads to a neighbouring room, about 7 m × 9 m, hung with two portraits of women and Dutch landscapes. The threshold at its far end leads back to the entrance of the first gallery. There is no corridor joining the two rooms into a ring: as you set off, the neighbouring room (together with the viewer, if inside it) is rotated 180° so that the threshold on the right side for your destination meets the entrance. This only happens while no threshold is on screen, so the switch cannot be seen.
 
 The frame is built from a 3D scan of one side of a real frame, copied four times and assembled in Blender, with the original frame's corner ornaments laid over the corners. To fit each painting's size, the corners are left unchanged and the stretching mostly goes into the carved leaf sections between them. The surface detail of the original 1-million-vertex scan is baked into normal and AO textures.
 
@@ -88,9 +88,9 @@ The wallpaper pattern takes only the shapes from an 1880 wallpaper (Cooper Hewit
 
 ### Camera movement
 
-A camera sliding at constant speed looks artificial, so the movement is modeled on a person walking. Between works it accelerates and slows down, and your gaze turns to the next work before your body does. The speed (±8%), sideways offset from the path (±25 cm) and how far ahead the gaze leads (±15%) vary a little each time.
+A camera sliding at constant speed looks artificial, so the movement is modeled on a person walking. Between works it accelerates and slows down. The speed (±5%) and the direction of the first step (±4°) vary a little each time.
 
-When setting off for another work, you turn your body with small steps while already moving, and your stride lengthens as you line up with the direction of travel. The turning speed pulses slightly with each step, and walking slows through tight bends.
+When you set off, the path and the head direction are planned as one continuous movement up to arrival. The path is a single smooth curve through the middle of the threshold. The head direction is solved to minimize the sum of abrupt changes, sideways walking and looking away from the destination. Blending the gaze target and the walking direction separately on every frame used to cause a brief wobble to the left in the middle of a right turn. If you change your destination on the way, the current motion fades out while the new path takes over. [`tools/tour/check.sh`](tools/tour/check.sh) checks every pair of works without a screen.
 
 When stepping up to a work, you start gently, reach top speed early and spend more than half of the time slowing to a stop. The head bob and sway follow your speed and fade out as you stop. The head keeps looking at the center of the painting, so the sway barely shows on screen. After stepping in, you look up only about 3°, and the painting stays centered on screen.
 

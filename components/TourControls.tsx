@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect } from "react";
 import { diag } from "@/lib/diag";
 import { useTourStore } from "@/lib/tour/runtime";
 import { useExhibitStore } from "@/stores/exhibit";
 import { usePortraitStore } from "@/stores/portrait";
+import { useAwake } from "./useAwake";
 
 // 次の作品へ・前の作品へ（段階 5b）。
 // - PC: 画面の左右の端の矢印と、キーボードの ← →
@@ -15,8 +16,6 @@ import { usePortraitStore } from "@/stores/portrait";
 const FLICK_SPEED = 0.6;
 const FLICK_MIN_PX = 40;
 const FLICK_MAX_MS = 350;
-// 矢印を消すまでの時間（ms）
-const IDLE_HIDE_MS = 3000;
 
 export default function TourControls({
   hideArrows = false,
@@ -40,18 +39,9 @@ export default function TourControls({
     },
     [enabled, requestTour],
   );
-  const [visible, setVisible] = useState(true);
-  const idleTimer = useRef<number | undefined>(undefined);
+  const visible = useAwake();
 
   useEffect(() => {
-    const wake = () => {
-      setVisible(true);
-      window.clearTimeout(idleTimer.current);
-      idleTimer.current = window.setTimeout(
-        () => setVisible(false),
-        IDLE_HIDE_MS,
-      );
-    };
     const onKey = (event: KeyboardEvent) => {
       if (event.repeat) return;
       if (event.key === "ArrowRight") request(1);
@@ -61,7 +51,6 @@ export default function TourControls({
     const touches = new Map<number, { x: number; y: number; at: number }>();
     let multi = false;
     const onDown = (event: PointerEvent) => {
-      wake();
       if (event.pointerType !== "touch") return;
       touches.set(event.pointerId, {
         x: event.clientX,
@@ -89,16 +78,12 @@ export default function TourControls({
         // 左へ払う = 右へ進む（ページをめくる向き）
         request(dx < 0 ? 1 : -1);
     };
-    wake();
     window.addEventListener("keydown", onKey);
-    window.addEventListener("pointermove", wake);
     window.addEventListener("pointerdown", onDown);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
     return () => {
-      window.clearTimeout(idleTimer.current);
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointermove", wake);
       window.removeEventListener("pointerdown", onDown);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);

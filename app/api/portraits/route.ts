@@ -20,6 +20,11 @@ const DEADLINE_MS = 285_000;
 
 const settings = portraitSettings();
 const limiter = new ProcessLimiter(settings.perDay, settings.perClientPerDay);
+// 写真の確認だけでも少し費用が掛かるので、確かめる回数にも、描く回数より緩い上限を置く
+const checks = new ProcessLimiter(
+  settings.perDay * 5,
+  settings.perClientPerDay * 3,
+);
 
 // 制作を受け付けているか
 export async function GET() {
@@ -79,7 +84,7 @@ export async function POST(request: Request) {
 
   const client =
     request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "local";
-  if (!(await limiter.take(client))) return refuse(429, "limit");
+  if (!(await checks.take(client))) return refuse(429, "limit");
 
   // 来館者が途中でやめたら、まだ始めていない描き直しは行わない
   const stop = new AbortController();
@@ -98,6 +103,7 @@ export async function POST(request: Request) {
           ({ step, costUsd, passed }) =>
             console.info("[portrait]", step, { costUsd, passed }),
           AbortSignal.any([left, AbortSignal.timeout(DEADLINE_MS)]),
+          () => limiter.take(client),
           Date.now() + DEADLINE_MS,
         );
         for await (const event of events)
