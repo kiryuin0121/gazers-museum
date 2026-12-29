@@ -535,11 +535,10 @@ export default function Painting({
     };
     const verticalRange = (i: number) => {
       const { iris, opening } = painting.eyes[i];
-      const [middle, reach] =
-        painting.gazeRangeY === undefined
-          ? [opening.y, settings.rangeY]
-          : [iris.y, painting.gazeRangeY];
-      return { middle, reach, min: middle - reach, max: middle + reach };
+      const [middle, up, down] = painting.gazeRangeY
+        ? [iris.y, painting.gazeRangeY.up, painting.gazeRangeY.down]
+        : [opening.y, settings.rangeY, settings.rangeY];
+      return { middle, min: middle - up, max: middle + down };
     };
     const shared = (axis: "x" | "y") => {
       // 目ごとの「その向きに動ける量」に対する、求めるずれの割合の最大
@@ -583,7 +582,12 @@ export default function Painting({
           opening.x +
           fixedGaze.x *
             (fixedGaze.x < 0 ? opening.x - range.minX : range.maxX - opening.x);
-        targetY = vertical.middle + fixedGaze.y * vertical.reach;
+        targetY =
+          vertical.middle +
+          fixedGaze.y *
+            (fixedGaze.y < 0
+              ? vertical.middle - vertical.min
+              : vertical.max - vertical.middle);
       }
       targetX = Math.min(range.maxX, Math.max(range.minX, targetX));
       targetY = Math.min(vertical.max, Math.max(vertical.min, targetY));

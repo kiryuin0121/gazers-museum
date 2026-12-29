@@ -120,8 +120,8 @@ export type Painting = {
   // 虹彩が描かれた位置より下がったとき、上まぶたが付いて下がる割合（来館者の肖像）。
   // 無ければ、縦の範囲のいちばん下で決まった量だけ下ろす（Painting の lidLink）
   lidFollow?: number;
-  // 虹彩が、描かれた位置から上下に動いてよい量 px（来館者の肖像）。無ければ、目の開きの中心から Painting の rangeY
-  gazeRangeY?: number;
+  // 虹彩が、描かれた位置から上（up）と下（down）に動いてよい量 px（来館者の肖像）。無ければ、目の開きの中心から Painting の rangeY
+  gazeRangeY?: { up: number; down: number };
   eyes: EyeGeometry[];
   base: { file: string; width: number; height: number };
   eyeRegion: {

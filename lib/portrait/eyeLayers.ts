@@ -53,6 +53,10 @@ const LID_COVER_PX = 46;
 // 閉じたまぶたの色を決めるときの、目の下の肌の重み（目の上の肌 = 1）
 const BELOW_WEIGHT = 0.08;
 const IRIS_BLEND_PX = 6;
+// 虹彩が上に動いてよい量。広いと、下に白目が出てにらんで見える
+const GAZE_UP_PX = 12;
+// 下まぶたの線を、虹彩の中心から半径の何倍より近づけないか
+const LOWER_ARC = 0.8;
 const HIGHLIGHT_FOLLOW = 0.55;
 // 眼球の半径 ÷ 目の幅（人の目は幅 約 29mm、眼球の半径 12mm）
 const EYEBALL_PER_WIDTH = 0.41;
@@ -414,6 +418,7 @@ export type BuiltEyeLayers = {
     | "atlas"
   >;
   eyeballRadiusPx: number;
+  gazeRangeY: { up: number; down: number };
 };
 
 export function buildEyeLayers(
@@ -689,6 +694,7 @@ export function buildEyeLayers(
       visibleSlopeAware: 1,
     },
     eyeballRadiusPx: eyeWidth * EYEBALL_PER_WIDTH,
+    gazeRangeY: verticalRange(shapes),
   };
 }
 
@@ -729,6 +735,19 @@ type Pieces = {
   size: number;
   highlight: { image: Raster; x: number; y: number; size: number } | null;
 };
+
+// 虹彩が描かれた位置から上下に動いてよい量。下へは、虹彩の下の弧が下まぶたの上に残る所まで
+// （下げすぎると、上下をまぶたに切られて四角く見える）。両目は狭い方にそろえる
+function verticalRange(shapes: EyeShape[]) {
+  const down = Math.min(
+    ...shapes.map((eye) => {
+      const { x, y, radius } = eye.iris;
+      const lid = eye.lower[Math.round(x)] ?? y + radius;
+      return lid - y - radius * LOWER_ARC;
+    }),
+  );
+  return { up: GAZE_UP_PX, down: clamp(down, 3, GAZE_UP_PX) };
+}
 
 // 虹彩とハイライトの層。まぶたに隠れた所は、同じ半径の見えている所から描き足して丸くする
 function irisPieces(flat: Raster, eye: EyeShape): Pieces {

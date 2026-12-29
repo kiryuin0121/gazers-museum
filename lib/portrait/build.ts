@@ -80,7 +80,7 @@ export function buildPortrait(input: BuildInput): BuiltPortrait {
     gazeK: GAZE_K,
     eyeballRadiusPx: layers.eyeballRadiusPx,
     lidFollow: LID_FOLLOW,
-    gazeRangeY: GAZE_RANGE_Y,
+    gazeRangeY: layers.gazeRangeY,
     eyes: layers.eyes,
     base: { file: "base", width: base.width, height: base.height },
     eyeRegion: {
@@ -110,7 +110,5 @@ export function buildPortrait(input: BuildInput): BuiltPortrait {
 const GAZE_K = 0.5;
 // 下を見るとき、上まぶたが虹彩に付いて下がる割合
 const LID_FOLLOW = 0.7;
-// 虹彩が上下に動く範囲 px（目の幅 208px に対して）。広いと、虹彩が下まぶたで四角く切れる
-const GAZE_RANGE_Y = 16;
 // ひびの線で、色を暗くする割合の上限
 export const CRACK_DARKNESS = 0.42;

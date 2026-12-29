@@ -26,6 +26,7 @@ const input = {
 const started = Date.now();
 const built = buildPortrait(input);
 console.log(`${Date.now() - started}ms`, JSON.stringify(built.quality));
+console.log("縦の範囲", JSON.stringify(built.painting.gazeRangeY));
 for (const {
   lids: _,
   upper: _u,

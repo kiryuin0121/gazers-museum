@@ -1,7 +1,7 @@
 """肖像の制作を、同意から展示まで画面で通し、視線とまばたきの確認用の画像も撮る。
 
 画像の生成には費用が掛かるので、/api/portraits の応答だけを、前に描いた頭部の絵に差し替える。
-使い方: python tools/review/portrait_flow.py <出力フォルダ> <写真.png> <描いた頭部.png> [--only-flow | --only-eyes]
+使い方: python tools/review/portrait_flow.py <出力フォルダ> <写真.png> <描いた頭部.png> [--only-flow | --only-eyes[=down,up]]
 """
 
 import asyncio
@@ -23,6 +23,7 @@ SHOTS = {
     "right": f"{CLOSE},22&gaze=1,0",
     "up": f"{CLOSE},22&gaze=0,-1",
     "down": f"{CLOSE},22&gaze=0,1",
+    "down-half": f"{CLOSE},22&gaze=0,0.5",
     "lid-70": f"{CLOSE},22&gaze=painted&lid=0.7",
     "lid-35": f"{CLOSE},22&gaze=painted&lid=0.35",
     "lid-00": f"{CLOSE},22&gaze=painted&lid=0",
@@ -37,6 +38,9 @@ FRAMES = """(n) => new Promise((done) => {
 async def main():
     out, photo, head = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
     out.mkdir(parents=True, exist_ok=True)
+    # 目元だけを撮る（=名前,名前 で絞る）
+    eyes = next((a for a in sys.argv if a.startswith("--only-eyes")), "")
+    only = eyes.partition("=")[2].split(",") if "=" in eyes else []
     lines = [{"type": "stage", "stage": s} for s in ("checking", "painting", "inspecting")]
     lines.append({"type": "painted", "image": base64.b64encode(head.read_bytes()).decode()})
     body = "".join(json.dumps(m) + "\n" for m in lines)
@@ -71,7 +75,7 @@ async def main():
         await page.screenshot(path=out / "3-framing.png")
         await page.get_by_role("button", name="絵を外して消す").wait_for(timeout=60000)
         print("写真を選んでから額縁に掛かるまで", round(asyncio.get_event_loop().time() - started, 1), "秒")
-        for i in range(0 if "--only-eyes" in sys.argv else 24):
+        for i in range(0 if eyes else 24):
             await page.screenshot(path=out / f"4-reveal-{i:02}.png")
             await page.wait_for_timeout(100)
         await page.close()
@@ -91,7 +95,7 @@ async def main():
                 await page.close()
 
         if "--only-flow" not in sys.argv:
-            await asyncio.gather(*(shoot(n, q) for n, q in SHOTS.items()))
+            await asyncio.gather(*(shoot(n, q) for n, q in SHOTS.items() if not only or n in only))
         print("エラー", errors[:6])
         await browser.close()
 
