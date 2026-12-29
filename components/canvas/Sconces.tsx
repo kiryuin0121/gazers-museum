@@ -42,6 +42,8 @@ export default function Sconces({ sconces }: { sconces: PlacedSconce[] }) {
         Array.isArray(mesh.material) ? mesh.material : [mesh.material]
       ) as Material[];
       for (const m of mats) {
+        // どの部屋のブラケットも同じ材質を使う（NextRoom は、部屋だけの材質を選んで回す）
+        m.userData.shared = true;
         const std = m as MeshStandardMaterial;
         if (std.name === "shade") {
           // 布の笠: 内側の電球の光が布を透ける。布の織り（色の画像）をそのまま光の濃淡に使い、
@@ -62,6 +64,7 @@ export default function Sconces({ sconces }: { sconces: PlacedSconce[] }) {
             .mul(color(SCONCE_LIGHT_COLOR))
             .mul(gradient)
             .mul(SHADE_GLOW);
+          shade.userData.shared = true;
           mesh.material = shade;
         } else if (std.name.startsWith("lamps")) {
           // 笠の中の電球（ほとんど見えない）

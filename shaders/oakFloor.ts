@@ -18,6 +18,7 @@ import {
   sin,
   smoothstep,
   texture,
+  uv,
   vec2,
   vec3,
 } from "three/tsl";
@@ -70,6 +71,67 @@ function hash(n: Node<"float">) {
   return fract(sin(n.mul(127.1).add(311.7)).mul(43758.5453));
 }
 
+// 映り込む壁ごとの灯。部屋を回していないときの、壁の側（x と z の小さい側・大きい側）で分ける
+export type WallPools = Record<
+  "minX" | "maxX" | "minZ" | "maxZ",
+  SpotUniforms[]
+>;
+
+type PoolLight = {
+  position: Node<"vec3">;
+  direction: Node<"vec3">;
+  // 円錐の縁と、ぼけ始めの角度の cos
+  cone: Node<"vec2">;
+  radiance: Node<"vec3">;
+};
+
+const poolLight = (s: SpotUniforms): PoolLight => ({
+  position: s.position,
+  direction: s.direction,
+  cone: vec2(s.coneCos, s.penumbraCos),
+  radiance: s.radiance as unknown as Node<"vec3">,
+});
+// 灯の少ない壁の、余った枠（円錐に入ることが無い）
+const NO_LIGHT: PoolLight = {
+  position: vec3(0, 0, 0),
+  direction: vec3(0, -1, 0),
+  cone: vec2(2, 3),
+  radiance: vec3(0, 0, 0),
+};
+
+// 映り込む先の壁の灯を選ぶ。全部の灯を計算せず、当たった壁の灯の数だけで済ませる
+function poolsAt(
+  pools: SpotUniforms[] | WallPools,
+  hitsX: Node<"bool">,
+  towardMaxX: Node<"bool">,
+  towardMaxZ: Node<"bool">,
+): PoolLight[] {
+  if (Array.isArray(pools)) return pools.map(poolLight);
+  const count = Math.max(...Object.values(pools).map((list) => list.length));
+  return Array.from({ length: count }, (_, i) => {
+    const on = (side: keyof WallPools) =>
+      pools[side][i] ? poolLight(pools[side][i]) : NO_LIGHT;
+    const [minX, maxX, minZ, maxZ] = [
+      on("minX"),
+      on("maxX"),
+      on("minZ"),
+      on("maxZ"),
+    ];
+    const pick = <K extends keyof PoolLight>(key: K) =>
+      select(
+        hitsX,
+        select(towardMaxX, maxX[key], minX[key]),
+        select(towardMaxZ, maxZ[key], minZ[key]),
+      ) as unknown as PoolLight[K];
+    return {
+      position: pick("position"),
+      direction: pick("direction"),
+      cone: pick("cone"),
+      radiance: pick("radiance"),
+    };
+  });
+}
+
 export function oakFloorNodes(
   textures: OakTextures,
   look: OakLook,
@@ -78,9 +140,13 @@ export function oakFloorNodes(
     spills,
     pools = [],
     walls,
+    turn = null,
   }: {
-    // 壁を照らすスポットライト（主役の光とこぼれ）。艶のある床に、壁の光だまりがぼんやり映る
-    pools?: SpotUniforms[];
+    // 床ごと 180° 回した部屋（隣の部屋、奥の敷居の先に見えるこの部屋の写し）で、板の模様を床と一緒に回す。
+    // sign は 1（そのまま）か -1（回した）、centerZ は回す軸
+    turn?: { sign: Node<"float">; centerZ: number } | null;
+    // 壁を照らすスポットライト。艶のある床に、壁の光だまりがぼんやり映る。壁ごとに分けて渡すと、映り込む先の壁の分だけ計算する
+    pools?: SpotUniforms[] | WallPools;
     // 全体の明るさの倍率（隣の部屋は暗く）
     darken?: number;
     // 床に届く、スポットライトのこぼれの光
@@ -89,7 +155,12 @@ export function oakFloorNodes(
     walls: { minX: number; maxX: number; minZ: number; maxZ: number } | null;
   },
 ) {
-  const world = positionWorld.xz;
+  const world = turn
+    ? vec2(
+        positionWorld.x.mul(turn.sign),
+        positionWorld.z.sub(turn.centerZ).mul(turn.sign).add(turn.centerZ),
+      )
+    : positionWorld.xz;
   // 板は x（部屋の幅、奥の壁と平行）に流す。テクスチャの v が板の長さの向き
   const across = world.y.div(PERIOD_CM);
   const along = world.x.div(PERIOD_CM);
@@ -171,16 +242,18 @@ export function oakFloorNodes(
   // 壁の光だまりの映り込み: 視線を床で折り返した向きの先にある壁の点が、スポットライトにどれだけ照らされているか。
   // 板の凹凸（法線マップ）で向きをわずかに揺らし、映り込みが板ごとに崩れるようにする
   let poolReflection: Node<"vec3"> = vec3(0, 0, 0);
-  if (walls && pools.length > 0) {
+  if (walls && Object.values(pools).flat().length > 0) {
     const bump = texture(textures.normal, p).xy.sub(0.5).mul(0.08);
     // 板ごとに面の向きがわずかに違う（張った板は完全な平面にならない）。映り込みが板の境で途切れる
+    // 回した床では、起伏の向きも一緒に回す
+    const facing = turn ? turn.sign : float(1);
     const tilt = hash(column.add(91)).sub(0.5).mul(0.035);
     const d = positionWorld.sub(cameraPosition).normalize();
     // 床の板は x に流れるので、テクスチャの u（板を横切る向き）は z、v は x
     const mirror = vec3(
-      d.x.add(bump.y),
+      d.x.add(bump.y.mul(facing)),
       d.y.negate(),
-      d.z.add(bump.x).add(tilt),
+      d.z.add(bump.x.add(tilt).mul(facing)),
     );
     // 艶のある面の映り込みは、浅い角度では縦（視線の向き）に長く伸びた筋になる。
     // 折り返した向きを上へ少しずつ起こした数本で、壁の点を平均する（粗いほど長く伸びる）
@@ -211,12 +284,18 @@ export function oakFloorNodes(
         vec3(r.x.sign().negate(), 0, 0),
         vec3(0, 0, r.z.sign().negate()),
       );
-      for (const s of pools) {
+      // 部屋を回していれば、灯の並びは回す前の壁の側で引く
+      for (const s of poolsAt(
+        pools,
+        hitsX,
+        r.x.mul(facing).greaterThan(0),
+        r.z.mul(facing).greaterThan(0),
+      )) {
         const toLight = s.position.sub(hit);
         const l = toLight.normalize();
         const cone = smoothstep(
-          s.coneCos,
-          s.penumbraCos,
+          s.cone.x,
+          s.cone.y,
           dot(l.negate(), s.direction),
         );
         irradiance = irradiance.add(
@@ -256,5 +335,33 @@ export function oakFloorNodes(
       .add(wallSheen)
       .add(poolReflection)
       .mul(edgeShade),
+  };
+}
+
+// 敷居の見切り板: 入口の幅に渡した 1 枚の板。床と同じ木で、少し濃い（面の uv: x = 板の長さ、y = 板の幅）
+export function oakSillNodes(
+  textures: OakTextures,
+  look: OakLook,
+  lengthCm: number,
+) {
+  // スキャンの中の板 1 枚分だけを読む（継ぎ目の線が入らないように、端を少し避ける）
+  const p = vec2(
+    uv().y.mul(0.84).add(0.08).add(3).div(PLANKS_PER_PERIOD),
+    uv().x.mul(lengthCm / PERIOD_CM),
+  );
+  const scan = texture(textures.color, p).rgb;
+  const gray = luminance(scan);
+  // 踏まれて丸くなった長手の縁
+  const edge = min(uv().y, float(1).sub(uv().y));
+  const albedo = mix(vec3(gray, gray, gray), scan, look.saturation)
+    .mul(look.level * 0.78)
+    .mul(mix(float(0.55), float(1), smoothstep(0, 0.03, edge)));
+  return {
+    colorNode: albedo,
+    roughnessNode: float(0.5).add(
+      texture(textures.wood, p).b.sub(0.5).mul(0.2),
+    ),
+    // 両側の部屋から回り込む光（床と同じ量）
+    emissiveNode: albedo.mul(vec3(0.33, 0.31, 0.3)),
   };
 }

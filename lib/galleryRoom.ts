@@ -43,6 +43,8 @@ export type Hanging = {
   // 目の動かない画像（public/paintings/gallery/）。目が動く作品（モナリザ）は null
   image: string | null;
   frame: FrameStyle | null;
+  // 絵と額縁に当てる光の倍率（省略すると 1）。暗い絵が、まわりの壁の光に沈まないように
+  light?: number;
 };
 
 // 部屋の寸法（cm）。小さめの長方形の展示室
@@ -63,7 +65,7 @@ export const PICTURE_RAIL_CM = 380;
 export const FRIEZE_COLOR = "#1c2438";
 
 // 通り過ぎる絵（ダミー）の中心の高さ。height は絵の実寸の高さ。大きな絵は下端をそろえて高く
-function dummyCenterHeight(height: number) {
+export function dummyCenterHeight(height: number) {
   return Math.max(SMALL_CENTER_CM, LARGE_BOTTOM_CM + height / 2);
 }
 
@@ -74,6 +76,8 @@ export const FLOOR_Y = -EYE_LINE_CM;
 export const VIEWER_EYE_HEIGHT_CM = 160;
 // 奥の壁の面の z。モナリザの額縁の裏（-2.55）→ 掛ける隙間 1.5 → 台座の厚み 5 の奥（components/canvas/Gallery.tsx）
 export const BACK_WALL_Z = -9.05;
+// 壁の厚み（入口の側面に見える）
+export const WALL_THICKNESS_CM = 25;
 // 入口（手前の壁の中央）
 export const DOORWAY = { width: 150, height: 270 };
 
@@ -123,7 +127,7 @@ export function wallYaw(wall: Wall): number {
   return Math.atan2(wall.normal[0], wall.normal[2]);
 }
 
-const dummy = (
+export const dummy = (
   id: string,
   wall: WallId,
   along: number,
@@ -286,8 +290,15 @@ export const HANGINGS: Hanging[] = [
   ),
 ];
 
-// 止まって鑑賞する順（壁沿いに一周する順）
-export const STOP_ORDER = ["mona-lisa", "girl-with-a-pearl-earring", "kiritan"];
+// 止まって鑑賞する順（一周する順）。この部屋の作品をすべて見てから敷居をまたいで隣の部屋へ入り、
+// 隣の部屋の奥の敷居をまたぐと、この部屋の入口へ戻る（lib/nextRoom.ts）
+export const STOP_ORDER = [
+  "mona-lisa",
+  "girl-with-a-pearl-earring",
+  "kiritan",
+  "lady-with-an-ermine",
+  "straw-hat",
+];
 
 export function findHanging(id: string | null): Hanging | null {
   return HANGINGS.find((h) => h.id === id) ?? null;

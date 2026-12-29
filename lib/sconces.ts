@@ -4,6 +4,7 @@ import {
   SCONCE_HEIGHT_CM,
   WALLS,
   type Wall,
+  type WallId,
   wallToWorld,
 } from "@/lib/galleryRoom";
 import type { PlacedHanging } from "@/lib/roomLayout";
@@ -29,9 +30,14 @@ export type PlacedSconce = {
 
 type Span = { from: number; to: number; top: number };
 
-export function placeSconces(placed: PlacedHanging[]): PlacedSconce[] {
+export function placeSconces(
+  placed: PlacedHanging[],
+  walls: Wall[] = WALLS,
+  // 入口（壁の中央）のある壁
+  doorways: WallId[] = ["front"],
+): PlacedSconce[] {
   const result: PlacedSconce[] = [];
-  for (const wall of WALLS) {
+  for (const wall of walls) {
     const spans: Span[] = placed
       .filter((p) => p.wall.id === wall.id)
       .map((p) => {
@@ -44,7 +50,7 @@ export function placeSconces(placed: PlacedHanging[]): PlacedSconce[] {
           top: ROOM.height / 2 + up + height / 2,
         };
       });
-    if (wall.id === "front") {
+    if (doorways.includes(wall.id)) {
       spans.push({
         from: -DOORWAY.width / 2 - 20,
         to: DOORWAY.width / 2 + 20,

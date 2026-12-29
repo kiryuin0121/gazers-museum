@@ -1,5 +1,6 @@
 import table from "@/data/footsteps.json";
-import { BACK_WALL_Z, ROOM, VIEWER_EYE_HEIGHT_CM } from "@/lib/galleryRoom";
+import { ROOM, VIEWER_EYE_HEIGHT_CM } from "@/lib/galleryRoom";
+import { roomBoundsAt } from "@/lib/nextRoom";
 
 // 足音。重い革靴で、大きな部屋の木の床を歩いた 1 本の録音を使う（tools/audio/prepare_footsteps.py）。
 // - かかとに体重が乗る低い音から、つま先へ移る音、床の鳴り、次の足の蹴り出しまで、1 歩を丸ごと鳴らす。
@@ -97,11 +98,12 @@ function build(ctx: AudioContext) {
 // 今いる所から、壁と天井の反射の届く時間・大きさ・向きを決める（足元の音が 1 回跳ね返って耳へ届く道のり）
 function placeEchoes(ctx: AudioContext, { x, z, yaw }: Listener) {
   const ear = VIEWER_EYE_HEIGHT_CM;
+  const room = roomBoundsAt(z);
   const walls: [number, number, number][] = [
-    [x + ROOM.width / 2, -1, 0],
-    [ROOM.width / 2 - x, 1, 0],
-    [z - BACK_WALL_Z, 0, -1],
-    [BACK_WALL_Z + ROOM.depth - z, 0, 1],
+    [x - room.minX, -1, 0],
+    [room.maxX - x, 1, 0],
+    [z - room.minZ, 0, -1],
+    [room.maxZ - z, 0, 1],
   ];
   const place = (echo: Echo, path: number, pan: number) => {
     const t = ctx.currentTime;

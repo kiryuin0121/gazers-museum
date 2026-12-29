@@ -111,7 +111,8 @@ export function placeHangings(
     );
     const centerIrradiance =
       variant.spot.intensity * (stop ? 1 : DUMMY_SPOT_RATIO) * spotScale;
-    const intensity = centerIrradiance * geometry.distance ** 2;
+    const base = centerIrradiance * geometry.distance ** 2;
+    const intensity = base * (hanging.light ?? 1);
     const spot: VirtualSpot = {
       position: geometry.position,
       target: geometry.target,
@@ -125,7 +126,7 @@ export function placeHangings(
       ...spot,
       angle: Math.min(geometry.angle * 2.2, 1.3),
       penumbra: 1,
-      intensity: intensity * variant.spot.spill,
+      intensity: base * variant.spot.spill,
     };
     return {
       hanging,
@@ -188,7 +189,11 @@ export function wallLighting(placed: PlacedHanging[], wallId: WallId) {
     if (p.panel) return [spill];
     return [
       {
-        spot: p.spot,
+        // 絵に足した光は、額縁の外の壁には当てない
+        spot: {
+          ...p.spot,
+          intensity: p.spot.intensity / (p.hanging.light ?? 1),
+        },
         frame,
         shadow: {
           offsetX: p.lean.x * depth,

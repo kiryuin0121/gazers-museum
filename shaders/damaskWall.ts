@@ -123,7 +123,7 @@ function softRect(
 // 壁ごとの値を uniform にし、灯と台座の数を枠の数にそろえる（段階 8）。
 // 数値をシェーダーに書き込むと、壁ごと（灯の数・位置ごと）に別のシェーダーになり、
 // 読み込みのコンパイルが壁の数だけ増えていた。枠が余った分は、光が届かない・影が無い値にして飛ばす
-export const WALL_POOL_SLOTS = 13;
+export const WALL_POOL_SLOTS = 14;
 export const WALL_PANEL_SLOTS = 1;
 const FAR = 1e5;
 

@@ -5,8 +5,10 @@ import {
   float,
   max,
   mix,
+  modelWorldMatrix,
   mx_fractal_noise_float,
   mx_noise_float,
+  normalWorldGeometry,
   smoothstep,
   texture,
   uniform,
@@ -16,12 +18,13 @@ import {
 } from "three/tsl";
 import { type Node, Vector2 } from "three/webgpu";
 import type { MouldingStyle } from "@/lib/moulding";
-import { gildedMouldingNodes } from "./regildedFrame";
+import { FAR_FACING, farGold, gildedMouldingNodes } from "./regildedFrame";
 import {
   litSurface,
   type SpotUniforms,
   spotDirection,
   spotIrradiance,
+  steadyRoughness,
 } from "./virtualLight";
 
 // 展示室に掛けた、目の動かない絵と額縁（段階 5a）。
@@ -74,18 +77,30 @@ function woodNodes(kind: "ebony" | "walnut"): SurfaceNodes {
 export function hungFrameNodes(style: MouldingStyle, spot: SpotUniforms) {
   const surface: SurfaceNodes =
     style.finish === "gilt" ? gildedMouldingNodes() : woodNodes(style.finish);
+  const roughness = steadyRoughness(surface.roughnessNode, normalWorldGeometry);
+  // 金の縁は、遠くでは断面の細い段をならす（段の照り返しが点線になって点滅する）
+  const facing =
+    style.finish === "gilt"
+      ? mix(
+          normalWorldGeometry,
+          FAR_FACING.transformDirection(modelWorldMatrix),
+          farGold().mul(0.7),
+        ).normalize()
+      : normalWorldGeometry;
   const cavity = vertexColor().r;
   // 溝の奥には光が届きにくい（本物の光なら影になる所）
   const reach = max(float(1).sub(cavity.mul(0.45)), 0.35);
   const lit = litSurface({
-    irradiance: spotIrradiance(spot).mul(reach),
+    irradiance: spotIrradiance(spot, facing).mul(reach),
     lightDir: spotDirection(spot),
     albedo: surface.colorNode,
     metalness: surface.metalnessNode,
-    roughness: surface.roughnessNode,
+    roughness,
+    normal: facing,
   });
   return {
     ...surface,
+    roughnessNode: roughness,
     emissiveNode: surface.emissiveNode ? surface.emissiveNode.add(lit) : lit,
   };
 }

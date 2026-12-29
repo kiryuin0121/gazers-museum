@@ -1,3 +1,5 @@
+import { smoothstep } from "./motion";
+
 // 歩く人の体の動き。カメラ（頭）の揺れと足音を、同じ重心の動きから決める（2026-12-28 に作り直した）。
 //
 // 想定する人: 背筋を伸ばして立ち、目の高さ 160cm、脚の長さ約 90cm。革靴。急がず、毎秒 80cm で作品の間を歩く
@@ -24,11 +26,6 @@ const SILENT_SPEED = 25;
 // 向きを変える足: 小さな円を回るほど、かかとから踏み込まず、足の裏で体を回す。
 // 回る半径（cm）がこれより小さければ音はせず、大きければ普通の歩み
 const PIVOT_RADIUS_CM: [number, number] = [110, 230];
-
-const smoothstep = (e0: number, e1: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
-  return t * t * (3 - 2 * t);
-};
 
 // 速さ（cm/s）に応じた歩幅（cm）。歩幅 = √(walk ratio × 60 × 速さ)。80cm/s で約 55cm、毎分約 88 歩
 export function stepLengthCm(speed: number): number {

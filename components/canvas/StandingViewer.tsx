@@ -13,6 +13,12 @@ import {
   planApproach,
   sampleApproach,
 } from "@/lib/tour/approach";
+import { springStep } from "@/lib/tour/motion";
+import {
+  CORNER_MARGIN_DEG,
+  farthestInRoom,
+  MIN_DISTANCE_CM,
+} from "@/lib/tour/stops";
 import { useExhibitStore } from "@/stores/exhibit";
 
 // 美術館で絵の前に立つ人の視点。
@@ -44,16 +50,13 @@ export type StandingView = {
 // → 左右は「横の壁（部屋の角）が画面に入らない角度」までに、距離と画面の横幅から毎フレーム絞る
 const LIMITS = {
   // 目元に寄れる距離 〜 一歩半下がる
-  minDistance: 100,
+  minDistance: MIN_DISTANCE_CM,
   maxDistance: 320,
   // 頭を回せる範囲の上限（壁の正面からの角度）
   yawDeg: 20,
   pitchUpDeg: 12,
   pitchDownDeg: 10,
 };
-// 部屋の角を、画面の端からこの角度だけ外に置く
-const CORNER_MARGIN_DEG = 2;
-
 // 範囲の外へ動ける最大の量（ゴムの抵抗）
 const RUBBER = { yawDeg: 5, pitchDeg: 4, distanceCm: 25 };
 
@@ -80,7 +83,7 @@ const STOP_SPEED = { yaw: 0.02, pitch: 0.02, distance: 4 }; // これより遅�
 
 // 近寄る動き（2026-12-11、ユーザーの提案）。実際の鑑賞では、目に留まった絵の前で立ち止まって眺め、それから近寄る。
 // 着いて頭が落ち着いてから少し間を置いて寄る。操作（ドラッグ・ホイール・ピンチ）をしたら、寄るのをやめる。
-// 歩き方（体重移動・歩・止まり方・身を乗り出す）は lib/tour/approach.ts。ここは向きと置き方。
+// 歩き方（速さの上がり下がりと歩）は lib/tour/approach.ts。ここは向きと置き方。
 // 頭の向き: 頭が向く先は絵の中心。毎フレーム「今の位置から、その点へ」向ける（体が揺れても絵は画面で揺れない。前庭動眼反射）。
 // 肖像画を見る人の視線は顔へ移るが、画面の中の顔へ目を向けるのは見ている人自身の目。カメラ（頭）で顔へ向けると、
 // あからさまに上を向き、手で画角を下げたくなる（2026-12-11 のユーザーの指摘を 2 回。顔へ 25% 寄せても、モナリザで上 6.5°）。
@@ -91,7 +94,7 @@ const APPROACH_DWELL_JITTER_S = 0.4;
 // 目だけで届く視線の移動（度）と、頭が顔へ向き直る時間（秒。動き出しの最初に、まとめて動く）
 const EYE_ONLY_DEG = 15;
 const HEAD_TURN_S = 0.6;
-// 操作でやめたとき、揺れと身を乗り出した分を戻す速さ（1 秒あたり）
+// 操作でやめたとき、揺れを戻す速さ（1 秒あたり）
 const RELEASE_OMEGA = 8;
 // 足音の強さ: 近寄る途中の歩（作品の間を歩くときより弱い）。最後の歩は、ほぼ止まってから足をそっとそろえるので鳴らさない
 const APPROACH_STEP_FORCE = 0.45;
@@ -140,12 +143,6 @@ function newApproach(
     // 動き出したときの頭の向き（この後の操作の分は、ここからの差として足す）
     yaw0: 0,
     pitch0: 0,
-    // 身を乗り出した割合（0〜1）と、その量（前へ・下へ cm）。held: 乗り出したままでいる
-    lean: 0,
-    leanV: 0,
-    leanHeld: false,
-    leanForwardCm: 0,
-    leanDownCm: 0,
     // 揺れ（やめたときは、ここから消していく）
     bob: 0,
     sway: 0,
@@ -162,20 +159,6 @@ function rubber(value: number, min: number, max: number, reach: number) {
   if (over === 0) return value;
   const eased = reach * (1 - 1 / (1 + Math.abs(over) / reach));
   return (over > 0 ? max : min) + Math.sign(over) * eased;
-}
-
-// 臨界減衰のばねを dt 秒進める（厳密解。フレームの間隔が乱れても安定）
-function springStep(
-  x: number,
-  v: number,
-  target: number,
-  omega: number,
-  dt: number,
-) {
-  const d = x - target;
-  const e = Math.exp(-omega * dt);
-  const k = v + omega * d;
-  return { x: target + (d + k * dt) * e, v: (v - omega * k * dt) * e };
 }
 
 export default function StandingViewer({
@@ -232,20 +215,13 @@ export default function StandingViewer({
     return [-side(rightRoom), side(leftRoom)];
   };
   const distanceRange = (yaw: number): [number, number] => {
-    const deg = THREE.MathUtils.degToRad;
-    const halfH = Math.atan(Math.tan(deg(camera.fov) / 2) * camera.aspect);
-    const margin = deg(CORNER_MARGIN_DEG);
     const [leftRoom, rightRoom] = view.sideRoomCm ?? [
       Number.POSITIVE_INFINITY,
       Number.POSITIVE_INFINITY,
     ];
     // 左を向くと左の角が、右を向くと右の角が画面の端に近づく
-    const reach = (room: number, toward: number) => {
-      const angle = toward + halfH + margin;
-      return angle >= Math.PI / 2
-        ? Number.POSITIVE_INFINITY
-        : room / Math.tan(angle);
-    };
+    const reach = (room: number, toward: number) =>
+      farthestInRoom(room, camera.fov, camera.aspect, toward);
     const farthest = Math.min(
       reach(leftRoom, Math.max(yaw, 0)),
       reach(rightRoom, Math.max(-yaw, 0)),
@@ -330,9 +306,8 @@ export default function StandingViewer({
       }
       state.current.pinned = false;
       // 自分で動かし始めたら、近寄る動きはやめる（寄っている途中なら、その位置から操作を続ける）。
-      // 身を乗り出した分は戻す。見る先（顔へ移した割合）はそのまま
+      // 見る先（顔へ移した割合）はそのまま
       approach.current.phase = "done";
-      approach.current.leanHeld = false;
     };
 
     const pointers = new Map<number, { x: number; y: number }>();
@@ -456,8 +431,6 @@ export default function StandingViewer({
         ap.yaw0 = current.current.yaw;
         ap.pitch0 = current.current.pitch;
         ap.plan = planApproach(Math.abs(ap.from - ap.to));
-        ap.leanForwardCm = ap.plan.leanForwardCm;
-        ap.leanDownCm = ap.plan.leanDownCm;
         // 止まる位置から見て、顔が目だけで届かない分（今の 3 作品では 0）
         ap.share = {
           h: headShare(ap.face.right - ap.sideTo, ap.to),
@@ -482,24 +455,14 @@ export default function StandingViewer({
       ap.bob = sample.bob;
       ap.sway = sample.sway;
       ap.roll = sample.roll;
-      ap.lean = sample.lean;
-      ap.leanV = 0;
-      if (sample.done) {
-        ap.phase = "done";
-        ap.leanHeld = true;
-      }
+      if (sample.done) ap.phase = "done";
     }
     if (ap.phase === "done") {
-      // 操作でやめたときは、揺れと身を乗り出した分を戻していく（寄り終わったときは、揺れはもう 0）
+      // 操作でやめたときは、揺れを戻していく（寄り終わったときは、揺れはもう 0）
       const k = Math.exp(-RELEASE_OMEGA * dt);
       ap.bob *= k;
       ap.sway *= k;
       ap.roll *= k;
-      if (!ap.leanHeld && ap.lean !== 0) {
-        const next = springStep(ap.lean, ap.leanV, 0, RELEASE_OMEGA, dt);
-        ap.lean = Math.abs(next.x) < 1e-4 ? 0 : next.x;
-        ap.leanV = next.v;
-      }
     }
     const dragging = s.pointers > 0;
     const wheeling = performance.now() - s.wheelAt <= WHEEL_SETTLE_MS;
@@ -566,17 +529,15 @@ export default function StandingViewer({
         st.since = 0;
       }
     } else st.moved = 0;
-    // 壁の法線（手前向き）に沿って立つ。目の高さは一定。近寄ったときの横のずれと揺れは壁に沿った向き（右が正）に、
-    // 身を乗り出した分は前と下に足す
+    // 壁の法線（手前向き）に沿って立つ。目の高さは一定。近寄ったときの横のずれと揺れは、壁に沿った向き（右が正）に足す
     const nx = Math.sin(view.yaw);
     const nz = Math.cos(view.yaw);
     const tx = Math.cos(view.yaw);
     const tz = -Math.sin(view.yaw);
     const side = ap.side + ap.sway;
-    const along = c.distance - ap.lean * ap.leanForwardCm;
-    const px = view.center[0] + nx * along + tx * side;
-    const py = eyeY + ap.bob - ap.lean * ap.leanDownCm;
-    const pz = view.center[2] + nz * along + tz * side;
+    const px = view.center[0] + nx * c.distance + tx * side;
+    const py = eyeY + ap.bob;
+    const pz = view.center[2] + nz * c.distance + tz * side;
     camera.position.set(px, py, pz);
     let heading: number;
     let pitch: number;

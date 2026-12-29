@@ -32,11 +32,13 @@ export function buildDeparture(
   const joinTangent = path.tangentAt(sJ).multiplyScalar(sign);
   const chord = new Vector3(join.x - start.x, 0, join.z - start.z);
   const reach = chord.length();
-  const startTangent = chord
-    .clone()
-    .normalize()
-    .multiplyScalar(1 - PATH_DIRECTION_MIX)
-    .add(path.tangentAt(s0).multiplyScalar(sign * PATH_DIRECTION_MIX))
+  // 道筋が行く先と違う側へ出ていくとき（敷居が背中の側にある作品）は、道筋の向きを混ぜずにまっすぐ向かう
+  const toward = chord.clone().normalize();
+  const along = path.tangentAt(s0).multiplyScalar(sign);
+  const mix = PATH_DIRECTION_MIX * Math.max(0, along.dot(toward));
+  const startTangent = toward
+    .multiplyScalar(1 - mix)
+    .add(along.multiplyScalar(mix))
     .normalize();
   const hermite = (u: number, out: Vector3) => {
     const u2 = u * u;
