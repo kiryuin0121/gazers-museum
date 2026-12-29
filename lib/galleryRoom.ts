@@ -302,7 +302,7 @@ export const STOP_ORDER = [
   "girl-with-a-pearl-earring",
   "kiritan",
   VISITOR_FRAME_ID,
-  "straw-hat",
+  "lady-with-an-ermine",
 ];
 
 // 部屋の中から壁を見たときの右向き（= 見る向き × 上 = -法線 × 上）。PlaneGeometry の +x を wallYaw で回した向きと同じ

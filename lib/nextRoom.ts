@@ -21,7 +21,7 @@ import { costumeFiles, costumes } from "@/lib/portrait/costume";
 //     右                    左
 //    [風車]               [来館者の肖像]（止まって鑑賞する）
 //    [デルフト眺望]
-//    [アーフェルカンプ]   [麦わら帽子の自画像]（止まって鑑賞する）
+//    [アーフェルカンプ]   [白貂を抱く貴婦人]（止まって鑑賞する）
 //     ───── 奥の敷居 ─────
 //        展示室の写し（中は同じ部屋。敷居越しに見える所だけ）
 //
@@ -101,16 +101,17 @@ export const NEXT_ROOM_HANGINGS: Hanging[] = [
   },
   {
     ...dummy(
-      "straw-hat",
+      "lady-with-an-ermine",
       "left",
       STOP_ALONG_CM,
-      "麦わら帽子の自画像",
-      "ヴィジェ・ルブラン",
-      70.5,
-      97.8,
-      "gilt",
+      "白貂を抱く貴婦人",
+      "レオナルド・ダ・ヴィンチ",
+      40.3,
+      54.8,
+      "giltNarrow",
     ),
     centerHeight: EYE_LINE_CM,
+    light: 1.35,
   },
   dummy(
     "windmill-wijk",
