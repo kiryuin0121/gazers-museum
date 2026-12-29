@@ -1,9 +1,13 @@
 import type { Painting } from "@/lib/paintings";
-import type { PublicCostume } from "./costume";
+import { costumeFiles, costumes, type PublicCostume } from "./costume";
+
+// 記録の形の版。painting や files の形を変えたら上げる（古い絵は掛けずに、消すことだけできるようにする）
+export const RECORD_VERSION = 1;
 
 // 出来上がった来館者の絵。painting の画像の欄には files の名前が入っている
 export type PortraitRecord = {
   id: string;
+  version: number;
   createdAt: number;
   costume: PublicCostume;
   painting: Painting;
@@ -75,20 +79,28 @@ export type OpenPortrait = { painting: Painting; urls: string[] };
 
 // 保存した画像を、展示室が読める URL に結び付ける。使い終わったら urls を手放す
 export function openPortrait({
+  version,
+  costume,
   painting,
   files,
 }: PortraitRecord): OpenPortrait {
+  const layers = painting.eyeLayers;
+  if (
+    version !== RECORD_VERSION ||
+    !layers ||
+    !costumes.some(({ id }) => id === costume.id)
+  )
+    throw new Error("今の版では開けない絵です");
   const urls = Object.fromEntries(
     Object.entries(files).map(([name, blob]) => [
       name,
       URL.createObjectURL(blob),
     ]),
   );
-  const layers = painting.eyeLayers;
-  if (!layers) throw new Error("目の層がありません");
   return {
     painting: {
       ...painting,
+      craquelureNormal: costumeFiles(costume.id).craquelure,
       base: { ...painting.base, file: urls[painting.base.file] },
       eyeRegion: { ...painting.eyeRegion, file: urls[painting.eyeRegion.file] },
       eyeLayers: {

@@ -88,6 +88,7 @@ export function NextRoom({
   const room = useRef<Group>(null);
   // 来館者の肖像（出来るまでは null で、頭部が下描きの絵を見せる）
   const visitor = usePortraitStore((state) => state.hung);
+  const giveUp = usePortraitStore((state) => state.giveUp);
   const reveal = useMemo(() => {
     const costume =
       costumes.find(({ id }) => id === visitor?.costumeId) ?? costumes[0];
@@ -233,7 +234,11 @@ export function NextRoom({
               deferImage={p.hanging.id !== activeStop}
               rail={p.rail}
               {...(p.hanging.id === VISITOR_FRAME_ID
-                ? { eyePainting: visitor?.painting ?? null, reveal }
+                ? {
+                    eyePainting: visitor?.painting ?? null,
+                    reveal,
+                    onBroken: giveUp,
+                  }
                 : {})}
             />
           </WallMounted>

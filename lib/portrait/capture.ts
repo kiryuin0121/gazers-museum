@@ -10,13 +10,24 @@ export type CaptureResult =
 // 選んだ写真の、顔を探すときの長辺の上限（px）
 const MAX_SOURCE = 3000;
 
-type Source = { image: CanvasImageSource; width: number; height: number };
+type Source = {
+  image: CanvasImageSource;
+  width: number;
+  height: number;
+  // 写し取った後に手放す（元の大きさの写真は、展開すると数百 MB になる）
+  close?: () => void;
+};
 
 export async function fileSource(file: File): Promise<Source> {
   const image = await createImageBitmap(file, {
     imageOrientation: "from-image",
   });
-  return { image, width: image.width, height: image.height };
+  return {
+    image,
+    width: image.width,
+    height: image.height,
+    close: () => image.close(),
+  };
 }
 
 export function videoSource(video: HTMLVideoElement): Source {
@@ -37,6 +48,7 @@ export async function capture(
   frame
     .getContext("2d")
     ?.drawImage(source.image, 0, 0, frame.width, frame.height);
+  source.close?.();
   const { issue, points } = await studio.look(await createImageBitmap(frame));
   if (issue || !points) return { issue: issue ?? "none", captured: null };
 

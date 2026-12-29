@@ -5,7 +5,7 @@ import type {
   PortraitMessage,
   PortraitStage,
 } from "./protocol";
-import type { PortraitRecord } from "./store";
+import { type PortraitRecord, RECORD_VERSION } from "./store";
 import type { Studio } from "./studio";
 
 // 絵の制作を頼んでから、展示できる形になるまで（端末の側の流れ）
@@ -51,6 +51,7 @@ export async function commission(options: {
     load(files.cracks),
     createImageBitmap(painted),
   ]);
+  signal.throwIfAborted();
   const id = crypto.randomUUID();
   const built = await studio.build({
     id,
@@ -61,10 +62,12 @@ export async function commission(options: {
     head,
     photoPoints,
   });
+  signal.throwIfAborted();
   // 位置・顔の比・目の形のどれかが合わない絵は、展示しない
   if (!built.quality.ok) throw new CommissionError("likeness");
   return {
     id,
+    version: RECORD_VERSION,
     createdAt: Date.now(),
     costume,
     painting: built.painting,

@@ -150,10 +150,55 @@ async def main():
             button = page.get_by_role("button", name="絵を外して消す")
             await button.wait_for(timeout=15000)
             report("開き直しても残る", True)
-            await button.click()
-            await page.get_by_role("button", name="あなたの肖像を描く").wait_for(timeout=10000)
-            left = await page.evaluate(
-                """async () => { const out = [];
+
+            # 額に入れている途中でやめると、前の絵が残る
+            ids = """async (change) => new Promise((done) => {
+              const open = indexedDB.open("gazers-museum");
+              open.onsuccess = () => { const t = open.result.transaction("portraits", "readwrite"); const s = t.objectStore("portraits"); const out = [];
+                s.getAll().onsuccess = (e) => { for (const r of e.target.result) { out.push(r.id);
+                  if (change === "broken") r.files.base = new Blob(["x"]);
+                  if (change === "old") r.version = 0;
+                  if (change) s.put(r); } };
+                t.oncomplete = () => { open.result.close(); done(out); }; }; })"""
+            before = await page.evaluate(ids, "")
+            await ask()
+            await page.locator("input[type=file]").set_input_files(photo)
+            await page.get_by_text("額に入れています").wait_for(timeout=20000)
+            await page.get_by_role("button", name="制作をやめる").click()
+            await page.wait_for_timeout(6000)
+            report("額に入れる途中でやめると、前の絵が残る", before == await page.evaluate(ids, "") and await button.is_visible())
+
+            # 素材を展開している一瞬にやめても、制作中のまま固まらない（その一瞬を引き伸ばして試す）
+            await page.evaluate("""() => { const real = window.createImageBitmap.bind(window);
+              window.createImageBitmap = async (...a) => { const made = await real(...a);
+                if (document.body.innerText.includes("額に入れています")) await new Promise((r) => setTimeout(r, 2000));
+                return made; }; }""")
+            await ask()
+            await page.locator("input[type=file]").set_input_files(photo)
+            await page.get_by_text("額に入れています").wait_for(timeout=20000)
+            await page.wait_for_timeout(700)
+            await page.get_by_role("button", name="制作をやめる").click()
+            try:
+                await button.wait_for(timeout=8000)
+                report("額に入れ始めにやめても固まらない", before == await page.evaluate(ids, ""))
+            except Exception:
+                report("額に入れ始めにやめても固まらない", False)
+                await enter()
+
+            report("ページのエラーが無い", not errors, str(errors[:3]))
+            errors.clear()
+
+            # 開けない絵が残っていても、展示室は開き、消せる
+            for change, name in (("broken", "画像の壊れた絵"), ("old", "前の版の絵")):
+                await page.evaluate(ids, change)
+                await enter()
+                try:
+                    await page.get_by_text("前に描いた絵を開けませんでした").wait_for(timeout=20000)
+                    report(f"{name}があっても展示室が開く", await page.locator("canvas").is_visible() and await button.is_visible())
+                except Exception:
+                    report(f"{name}があっても展示室が開く", False)
+
+            count = """async () => { const out = [];
                 for (const { name } of await indexedDB.databases()) await new Promise((done) => {
                   const open = indexedDB.open(name);
                   open.onsuccess = () => { const db = open.result; const stores = [...db.objectStoreNames];
@@ -161,9 +206,25 @@ async def main():
                     for (const s of stores) t.objectStore(s).count().onsuccess = (e) => out.push(`${name}/${s}:${e.target.result}`);
                     t.oncomplete = done; };
                 }); return out; }"""
-            )
-            report("外すと、端末からも消える", all(x.endswith(":0") for x in left), str(left))
-            report("ページのエラーが無い", not errors, str(errors[:3]))
+
+            async def take_down(name):
+                await button.click()
+                await button.wait_for(state="hidden", timeout=10000)
+                await page.wait_for_timeout(1000)
+                left = await page.evaluate(count)
+                report(name, bool(left) and all(x.endswith(":0") for x in left), str(left))
+
+            await take_down("開けない絵も、端末から消せる")
+            # わざと壊した画像を読めなかった知らせのほかに、エラーが無い
+            other = [e for e in errors if "Could not load blob:" not in e]
+            report("開けない絵でほかのエラーが無い", not other, str(other[:3]))
+            errors.clear()
+            await ask()
+            await page.locator("input[type=file]").set_input_files(photo)
+            await button.wait_for(timeout=60000)
+            await take_down("外すと、端末からも消える")
+            await page.wait_for_timeout(6000)
+            report("外した後もエラーが無い", not errors, str(errors[:3]))
             await browser.close()
 
 

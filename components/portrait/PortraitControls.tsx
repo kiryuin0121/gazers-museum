@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { VISITOR_FRAME_ID } from "@/lib/galleryRoom";
 import { useTourStore } from "@/lib/tour/runtime";
 import { useExhibitStore } from "@/stores/exhibit";
 import { usePortraitStore } from "@/stores/portrait";
-import { FAILURES, STAGES } from "./messages";
+import { FAILURES, STAGES, TROUBLES } from "./messages";
 import PortraitPanel from "./PortraitPanel";
 
 const button =
@@ -21,7 +21,7 @@ export default function PortraitControls({ hidden }: { hidden: boolean }) {
   );
   const { enabled, hung, stage, failure, panelOpen, setPanelOpen } =
     usePortraitStore();
-  const { load, cancel, remove } = usePortraitStore();
+  const { load, cancel, remove, trouble, clearFailure } = usePortraitStore();
   // 出来た絵を、まだ見に行っていない
   const [unseen, setUnseen] = useState(false);
 
@@ -29,12 +29,23 @@ export default function PortraitControls({ hidden }: { hidden: boolean }) {
     if (ready) void load();
   }, [ready, load]);
   const freshId = hung?.fresh ? hung.id : null;
+  const wasHere = useRef(here);
   useEffect(() => {
-    if (freshId) setUnseen(true);
-  }, [freshId]);
-  useEffect(() => {
+    wasHere.current = here;
     if (here) setUnseen(false);
   }, [here]);
+  useEffect(() => {
+    if (freshId && !wasHere.current) setUnseen(true);
+  }, [freshId]);
+  // 失敗の理由を額縁の前で見せたら、離れるときに消す
+  const told = useRef(false);
+  useEffect(() => {
+    if (here) told.current = failure !== null;
+    else if (told.current) {
+      told.current = false;
+      clearFailure();
+    }
+  }, [here, failure, clearFailure]);
 
   if (hidden || !entered) return null;
   if (panelOpen) return <PortraitPanel />;
@@ -47,7 +58,9 @@ export default function PortraitControls({ hidden }: { hidden: boolean }) {
         ? "肖像を描けませんでした。理由は額縁の前で見られます"
         : unseen && !here
           ? "肖像が出来ました"
-          : null;
+          : trouble && here
+            ? TROUBLES[trouble]
+            : null;
 
   return (
     <div
@@ -76,7 +89,7 @@ export default function PortraitControls({ hidden }: { hidden: boolean }) {
                   {hung ? "描き直す" : "あなたの肖像を描く"}
                 </button>
               )}
-              {hung && (
+              {(hung || trouble) && (
                 <button
                   type="button"
                   className={button}

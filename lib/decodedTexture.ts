@@ -41,15 +41,23 @@ class DecodedTextureLoader extends TextureLoader {
   }
 }
 
-const blobTextures = new Map<string, Texture>();
+// 端末の中で作った画像の、読んだときの URL の組とテクスチャ（控えの鍵は URL の組なので、手放すときも同じ組で渡す）
+const blobLoads = new Map<
+  string,
+  { urls: string | string[]; textures: Texture[] }
+>();
 
 // もう使わない画像を、読み込みの控えと GPU から外す（来館者が外した絵。URL ごとに控えが残り続けるため）
 export function releaseTextures(urls: string[]) {
-  for (const url of urls) {
-    const loaded = blobTextures.get(url);
-    blobTextures.delete(url);
-    useLoader.clear(DecodedTextureLoader, url);
-    loaded?.dispose();
+  for (const [key, load] of blobLoads) {
+    if (![load.urls].flat().some((url) => urls.includes(url))) continue;
+    blobLoads.delete(key);
+    useLoader.clear(DecodedTextureLoader, load.urls);
+    for (const texture of load.textures) {
+      texture.dispose();
+      const image: unknown = texture.image;
+      if (image instanceof ImageBitmap) image.close();
+    }
   }
 }
 // drei の useTexture と同じ使い方（1 枚・配列・名前付き）。読み込んだら GPU へ先に送っておく
@@ -95,10 +103,9 @@ export function useDecodedTexture<T extends Input>(
     const list = Array.isArray(loaded) ? loaded : [loaded];
     for (const texture of list) gl.initTexture(texture);
     // 後で手放す物（端末の中で作った画像）だけを覚えておく
-    const names = (Array.isArray(urls) ? urls : [urls]) as string[];
-    names.forEach((url, i) => {
-      if (url.startsWith("blob:")) blobTextures.set(url, list[i]);
-    });
+    const names = urls as string | string[];
+    if ([names].flat().some((url) => url.startsWith("blob:")))
+      blobLoads.set([names].flat().join(" "), { urls: names, textures: list });
   }, [gl, loaded]);
   return textures;
 }

@@ -346,7 +346,7 @@ export function eyeShape(
   };
 }
 
-const luminance = (d: Float32Array, i: number) =>
+const luminance = (d: ArrayLike<number>, i: number) =>
   0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
 
 function median(values: number[]): number {
@@ -834,16 +834,23 @@ function irisPieces(flat: Raster, eye: EyeShape): Pieces {
       const kk = clamp(d, 0, r - LIMBUS_PX);
       const k0 = Math.min(Math.floor(kk), rings - 2);
       const t = kk - k0;
-      const w = known.data[i] * smooth01((near.data[i] - 0.45) / 0.5);
+      const ring = [0, 1, 2].map(
+        (c) => profile[k0 * 3 + c] * (1 - t) + profile[(k0 + 1) * 3 + c] * t,
+      );
+      // 円の内側に入り込んだ白目や下まぶたの照りは、輪の色より明るい。残すと、縁の内側に明るい弧が出て二重に見える
+      const glow =
+        luminance(color.data, i * 3) / Math.max(luminance(ring, 0), 0.01);
+      const stray =
+        smooth01((d / r - 0.6) / 0.15) * smooth01((glow - 1.02) / 0.12);
+      const w =
+        known.data[i] * smooth01((near.data[i] - 0.45) / 0.5) * (1 - stray);
       // 外周は、白目と混ざった描かれた色を使わず、すぐ内側の色を少し暗くして輪郭にする
       const rim =
         1 - 0.28 * smooth01((d - (r - LIMBUS_PX * 2)) / (LIMBUS_PX * 2));
       const ringRim = d > r - LIMBUS_PX ? rim : 1 + (rim - 1) * (1 - w);
       for (let c = 0; c < 3; c++) {
-        const ring =
-          profile[k0 * 3 + c] * (1 - t) + profile[(k0 + 1) * 3 + c] * t;
         filled.data[i * 3 + c] =
-          (color.data[i * 3 + c] * w + ring * (1 - w)) * ringRim;
+          (color.data[i * 3 + c] * w + ring[c] * (1 - w)) * ringRim;
       }
     }
 

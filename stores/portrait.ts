@@ -18,7 +18,13 @@ import { Studio } from "@/lib/portrait/studio";
 
 // 来館者の絵の状態。撮影の画面（components/portrait）と、展示室の額縁（NextRoom）で共有する
 // fresh: 今回の鑑賞の間に描いた絵か（額縁の前で、下描きから仕上がるところを見せる）
-type Hung = OpenPortrait & { id: string; costumeId: string; fresh: boolean };
+// saved: 端末に保存できたか
+type Hung = OpenPortrait & {
+  id: string;
+  costumeId: string;
+  fresh: boolean;
+  saved: boolean;
+};
 
 // 外した絵の画像は、額縁から外れた後に手放す
 function release(hung: Hung | null) {
@@ -37,6 +43,11 @@ type PortraitState = {
   // 制作の進み具合（null = 制作していない）
   stage: CommissionStage | null;
   failure: PortraitFailure | null;
+  clearFailure: () => void;
+  // 端末に残っている絵の問題（unreadable: 開けない、undeleted: 消せなかった）
+  trouble: "unreadable" | "undeleted" | null;
+  // 掛けた絵の画像を読めなかった。下描きの絵に戻す
+  giveUp: () => void;
   // 撮影の画面を開いているか（開いている間は、展示室の操作を受けない）
   panelOpen: boolean;
   setPanelOpen: (open: boolean) => void;
@@ -55,8 +66,15 @@ type PortraitState = {
 // 顔の検出と合成の Worker。撮影の画面を開いたときに立て、絵が出来たら閉じる
 let studio: Studio | null = null;
 export function openStudio(): Studio {
-  studio ??= new Studio();
-  return studio;
+  if (studio) return studio;
+  const opened = new Studio();
+  studio = opened;
+  // 準備に失敗したら捨てて、次に使うときに立て直す
+  opened.ready.catch(() => {
+    opened.close();
+    if (studio === opened) studio = null;
+  });
+  return opened;
 }
 function closeStudio() {
   studio?.close();
@@ -66,13 +84,15 @@ function closeStudio() {
 let work: AbortController | null = null;
 
 export const usePortraitStore = create<PortraitState>((set, get) => {
-  const hang = (record: PortraitRecord, fresh: boolean) => {
+  const hang = (record: PortraitRecord, fresh: boolean, saved = true) => {
     const before = get().hung;
     set({
+      trouble: null,
       hung: {
         id: record.id,
         costumeId: record.costume.id,
         fresh,
+        saved,
         ...openPortrait(record),
       },
     });
@@ -83,6 +103,14 @@ export const usePortraitStore = create<PortraitState>((set, get) => {
     hung: null,
     stage: null,
     failure: null,
+    clearFailure: () => set({ failure: null }),
+    trouble: null,
+    giveUp: () => {
+      const before = get().hung;
+      if (!before) return;
+      set({ hung: null, trouble: "unreadable" });
+      release(before);
+    },
     panelOpen: false,
     setPanelOpen: (panelOpen) => {
       set({ panelOpen });
@@ -98,7 +126,12 @@ export const usePortraitStore = create<PortraitState>((set, get) => {
           .catch(() => []),
       ]);
       set({ enabled: status.enabled });
-      if (records[0] && !get().hung) hang(records[0], false);
+      if (!records[0] || get().hung) return;
+      try {
+        hang(records[0], false);
+      } catch {
+        set({ trouble: "unreadable" });
+      }
     },
     start: async (costume, photo, points) => {
       if (work) return;
@@ -118,11 +151,16 @@ export const usePortraitStore = create<PortraitState>((set, get) => {
         // 保存できない端末（プライベートブラウズなど）でも、今回の鑑賞の間は掛けておく
         const store = portraitStore();
         const old = await store.list().catch(() => []);
-        await store
-          .save(record)
-          .then(() => Promise.all(old.map(({ id }) => store.remove(id))))
-          .catch(() => {});
-        hang(record, true);
+        current.signal.throwIfAborted();
+        const saved = await store.save(record).then(
+          () => true,
+          () => false,
+        );
+        if (saved)
+          await Promise.all(old.map(({ id }) => store.remove(id))).catch(
+            () => {},
+          );
+        hang(record, true, saved);
       } catch (error) {
         if (!current.signal.aborted)
           set({
@@ -134,14 +172,23 @@ export const usePortraitStore = create<PortraitState>((set, get) => {
         if (!get().panelOpen) closeStudio();
       }
     },
-    cancel: () => work?.abort(),
+    cancel: () => {
+      work?.abort();
+      // 合成の途中なら、そこで止める
+      if (!get().panelOpen) closeStudio();
+    },
     remove: async () => {
-      const before = get().hung;
+      // 額縁からは必ず外す。端末から消すのはその後（保存できない端末では、もともと残っていない）
+      const { hung } = get();
+      set({ hung: null, trouble: null });
+      release(hung);
       const store = portraitStore();
-      const all = await store.list();
-      await Promise.all(all.map(({ id }) => store.remove(id)));
-      set({ hung: null });
-      release(before);
+      try {
+        const all = await store.list();
+        await Promise.all(all.map(({ id }) => store.remove(id)));
+      } catch {
+        if (!hung || hung.saved) set({ trouble: "undeleted" });
+      }
     },
   };
 });

@@ -40,6 +40,13 @@ export const STAGES: Record<CommissionStage, string> = {
   framing: "額に入れています",
 };
 
+export const TROUBLES = {
+  unreadable:
+    "前に描いた絵を開けませんでした。消して、新しく描くことができます",
+  undeleted:
+    "絵のデータを端末から消せませんでした。ブラウザの設定で、このサイトのデータを消してください",
+};
+
 export const FAILURES: Record<PortraitFailure, string> = {
   minor:
     "写真からは 18 歳以上と判断できず、描けませんでした。18 歳以上の方は、別の写真で試してください",

@@ -35,6 +35,8 @@ export async function* paintVisitor(
   settings: PortraitSettings,
   log: GenerateLog,
   signal?: AbortSignal,
+  // この時刻（ミリ秒）までに終わりそうになければ、描き直しを始めない
+  deadline = Number.POSITIVE_INFINITY,
   // 手元の確認用: 判定で落ちた絵も含めて受け取る（tools/portraits/try.ts）
   onImage?: (png: Uint8Array, attempt: number) => Promise<void>,
 ): AsyncGenerator<GenerateEvent> {
@@ -52,8 +54,11 @@ export async function* paintVisitor(
 
   const original = await headCropImage(costume);
   // 前の絵と、その直す所
+  let took = 0;
   let before: { painted: ImageFile; fixes: string[] } | null = null;
   for (let attempt = 0; attempt < settings.maxImages; attempt++) {
+    const started = Date.now();
+    if (attempt > 0 && started + took * 1.3 > deadline) break;
     yield { type: "stage", stage: "painting" };
     const { png, costUsd } = await editImage({
       model: settings.imageModel,
@@ -84,6 +89,7 @@ export async function* paintVisitor(
       passed,
     });
     if (passed) return yield { type: "painted", png };
+    took = Date.now() - started;
     const { fixes, likeness } = check.answer;
     // 別人に見える絵は、直さずに描き直す
     before =

@@ -7,7 +7,7 @@ import {
 import { findCostume } from "@/lib/server/portrait/costumes";
 import { paintVisitor } from "@/lib/server/portrait/generate";
 import { ProcessLimiter } from "@/lib/server/portrait/limits";
-import type { ImageFile } from "@/lib/server/portrait/openai";
+import { type ImageFile, OpenAiError } from "@/lib/server/portrait/openai";
 import {
   portraitEnabled,
   portraitSettings,
@@ -15,6 +15,8 @@ import {
 
 // 描き直しまで含めて数分かかる
 export const maxDuration = 300;
+// 打ち切られる前に、自分で終えて来館者に知らせる
+const DEADLINE_MS = 285_000;
 
 const settings = portraitSettings();
 const limiter = new ProcessLimiter(settings.perDay, settings.perClientPerDay);
@@ -60,8 +62,11 @@ export async function POST(request: Request) {
   )
     return refuse(403, "closed");
   if (
-    Number(request.headers.get("content-length") ?? 0) >
-    MAX_PHOTOS * MAX_PHOTO_BYTES + 10_000
+    // 大きさを書いていない要求も断る
+    !(
+      Number(request.headers.get("content-length") ?? Number.NaN) <=
+      MAX_PHOTOS * MAX_PHOTO_BYTES + 10_000
+    )
   )
     return refuse(413, "photo");
 
@@ -78,7 +83,7 @@ export async function POST(request: Request) {
 
   // 来館者が途中でやめたら、まだ始めていない描き直しは行わない
   const stop = new AbortController();
-  request.signal.addEventListener("abort", () => stop.abort());
+  const left = AbortSignal.any([request.signal, stop.signal]);
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -92,7 +97,8 @@ export async function POST(request: Request) {
           // 費用と判定の結果だけを残す。写真・絵・接続元は記録しない
           ({ step, costUsd, passed }) =>
             console.info("[portrait]", step, { costUsd, passed }),
-          stop.signal,
+          AbortSignal.any([left, AbortSignal.timeout(DEADLINE_MS)]),
+          Date.now() + DEADLINE_MS,
         );
         for await (const event of events)
           send(
@@ -104,12 +110,18 @@ export async function POST(request: Request) {
               : event,
           );
       } catch (error) {
-        if (!stop.signal.aborted) {
-          console.error("[portrait]", (error as Error).message);
+        if (!left.aborted) {
+          // ほかの例外の文面には、キーや判定の答えの一部が入りうるので、種類だけを残す
+          console.error(
+            "[portrait]",
+            error instanceof OpenAiError
+              ? error.message
+              : (error as Error).name,
+          );
           send({ type: "rejected", reason: "failed" });
         }
       }
-      if (!stop.signal.aborted) controller.close();
+      if (!left.aborted) controller.close();
     },
     cancel() {
       stop.abort();

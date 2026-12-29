@@ -30,12 +30,15 @@ export default function PortraitPanel() {
   const [costumeId, setCostumeId] = useState(costumes[0].id);
   const [message, setMessage] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
+  // 画面を閉じた後に、読み込みの続きで写真を送らないための印
+  const open = useRef(true);
   const file = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
 
   // 顔の検出の準備は、同意を読んでいる間に始める。
   // 鑑賞にカメラを使っていたら、撮影の間だけ譲る（同じカメラを 2 か所で開けない端末がある）
   useEffect(() => {
+    open.current = true;
     openStudio();
     panel.current?.focus();
     const watching = useViewerStore.getState().source === "camera";
@@ -45,12 +48,14 @@ export default function PortraitPanel() {
     };
     window.addEventListener("keydown", onKey);
     return () => {
+      open.current = false;
       window.removeEventListener("keydown", onKey);
       if (watching) void startCameraInput();
     };
   }, [close]);
 
   const send = ({ photo, points }: CapturedPhoto) => {
+    if (!open.current) return;
     const costume = costumes.find((c) => c.id === costumeId) ?? costumes[0];
     void start(costume, photo, points);
     close(false);
@@ -97,6 +102,7 @@ export default function PortraitPanel() {
                 仮装
                 <select
                   value={costumeId}
+                  disabled={reading}
                   onChange={(event) => setCostumeId(event.target.value)}
                   className="border border-white/50 bg-[#10131c] px-3 py-2"
                 >
@@ -126,6 +132,7 @@ export default function PortraitPanel() {
               <input
                 type="checkbox"
                 checked={agreed}
+                disabled={reading}
                 onChange={(event) => setAgreed(event.target.checked)}
                 className="mt-1 h-4 w-4 shrink-0"
               />
