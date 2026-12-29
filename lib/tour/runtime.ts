@@ -6,6 +6,10 @@ import { smoothstep } from "./motion";
 // 毎フレーム変わる値は、React の再描画を起こさないように、ふつうのオブジェクトに置く（TourCamera が書き、照明・ピント・目が読む）。
 // 画面の表示（矢印など）が使う値だけ zustand に置く
 
+// 見つめている絵の外で、ぼけが最も強くなるまでの、壁の上の幅（cm）。画面の割合で決めると、
+// 絵の前に立ったとき、壁紙の模様が絵の周りだけ丸く残って見える
+export const PAINTING_FADE_CM = 160;
+
 export const tourRuntime = {
   // 立ち止まる作品の id（一周の順）
   stopIds: [] as string[],
@@ -24,8 +28,17 @@ export const tourRuntime = {
   focus: new Vector3(),
   // 下描きから仕上がっていく途中の枠の id（その間は、まばたきをしない）
   revealing: null as string | null,
-  // 部屋全体を見渡している割合（0〜1）。敷居をまたぐ間は、手前から奥までピントが合って見える
-  overview: 0,
+  // 見つめている物（絵、出入り口）: 中心（部屋の座標）、縁までの距離と、その外でぼけが強まりきる幅（cm）、
+  // 見つめている割合（0〜1）。
+  // 同じ距離に並ぶ隣の絵まで鮮明に見えないように、この外をぼかす
+  regard: {
+    center: new Vector3(),
+    radiusCm: 60,
+    fadeCm: PAINTING_FADE_CM,
+    // 縦に長い物（出入り口）は、横の距離だけで測る
+    tall: false,
+    share: 1,
+  },
 };
 
 // 灯を弱めきる・強めきるまでの時間（秒）

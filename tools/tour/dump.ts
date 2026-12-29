@@ -23,7 +23,15 @@ const routes = [1, -1].flatMap((step) =>
         // 部屋が回っても途切れない座標
         frames: frames
           .filter((_, k) => k % 6 === 0)
-          .map((f) => [f.t, f.x, f.z, f.yaw, f.speed, f.pitch, f.looking]),
+          .map((f) => [
+            f.t,
+            f.x,
+            f.z,
+            f.yaw,
+            f.speed,
+            f.pitch,
+            f.noticed ? stops[f.goal].id : null,
+          ]),
       };
     }),
   ),

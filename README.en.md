@@ -38,7 +38,7 @@ When loading finishes, you are standing in front of the Mona Lisa. Choose the ca
 - Step forward or back: mouse wheel or pinch
 - Sound (music and footsteps) and input mode: bottom left of the screen
 
-When you arrive at a work, the view pauses on it for a moment, then walks you closer one step at a time. To reach the next work you walk across the room, glancing at another painting on the way, and the next work starts following you with its eyes while you are still on the way. Keep going along the walls and you come back around to the first work.
+When you arrive at a work, the view pauses on it for a moment, then walks you closer one step at a time. To reach the next work you walk across the room, and the next work starts following you with its eyes while you are still on the way. Keep going along the walls and you come back around to the first work.
 
 ## <img src="./docs/icons/palette.svg" width="24" height="24" alt="" /> How the visuals work
 
@@ -88,11 +88,13 @@ The wallpaper pattern takes only the shapes from an 1880 wallpaper (Cooper Hewit
 
 ### Camera movement
 
-A camera sliding at constant speed looks artificial, so the movement is modeled on a person walking. Between works it accelerates and slows down. The speed (±5%) and the direction of the first step (±4°) vary a little each time.
+A camera sliding at constant speed looks artificial, so the movement is modeled on a person walking. The pace is never constant, and the size of the sway differs a little from step to step.
 
-Heading straight for the next work did not look like someone browsing a gallery. Now you turn away from the painting you were viewing, drift toward one that catches your eye on the way, slow down to look at it for a moment, and then move on. Which painting that is depends on its distance and size, how far it is off the path and whether you have just seen it, and it changes from walk to walk ([`lib/tour/stroll.ts`](lib/tour/stroll.ts)). Press again while walking and you go there without a detour.
+The walker is someone who only roughly knows where the next painting is. The head moves first, then the body, then the feet, and walking starts before the turn is finished. People do not turn accurately toward something out of sight, so the turn happens in a few stages, and the heading is corrected once the painting comes into view. On the way to the other room, the search for the painting starts after passing through the doorway. All of this is simulated in steps of 1/60 second ([`lib/tour/person.ts`](lib/tour/person.ts)).
 
-When you set off, the path and the head direction are planned as one continuous movement up to arrival. The path is a single smooth curve past the painting you stop to look at and through the middle of the threshold. The head direction is solved to minimize the sum of abrupt changes, sideways walking and looking away from the destination. Blending the gaze target and the walking direction separately on every frame used to cause a brief wobble to the left in the middle of a right turn. If you change your destination on the way, the current motion fades out while the new path takes over. [`tools/tour/check.sh`](tools/tour/check.sh) checks every pair of works without a screen.
+An earlier version solved the whole path and head direction in advance as the smoothest possible movement. It was smooth, but it looked like a robot that knew exactly where the painting behind it was and lined itself up before moving, so it was dropped. Detours toward other paintings looked staged and were dropped too. If a walk comes too close to a wall or door jamb, it is simulated again with different variations. [`tools/tour/check.sh`](tools/tour/check.sh) checks every pair of works without a screen.
+
+Focus follows the eyes as well. The previous painting blurs as you walk away, and focus settles on the next one when it comes into view. Paintings on the same wall are at the same distance, so depth of field alone would keep the neighbours sharp. The blur therefore also grows with the distance from the painting being looked at ([`components/canvas/Effects.tsx`](components/canvas/Effects.tsx)).
 
 When stepping up to a work, you start gently, reach top speed early and spend more than half of the time slowing to a stop. The head bob and sway follow your speed and fade out as you stop. The head keeps looking at the center of the painting, so the sway barely shows on screen. After stepping in, you look up only about 3°, and the painting stays centered on screen.
 

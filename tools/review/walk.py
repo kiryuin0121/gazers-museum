@@ -101,9 +101,9 @@ async def main():
             asyncio.ensure_future(acknowledge(event["sessionId"]))
 
         cdp.on("Page.screencastFrame", keep)
-        await cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 70, "maxWidth": 640, "maxHeight": 360, "everyNthFrame": 6})
-        # 近寄る途中と、近寄り終えた後の、両方から歩き出す
-        waits = [2300, 4500, 2300, 4500, 2300]
+        await cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 70, "maxWidth": 960, "maxHeight": 540, "everyNthFrame": 6})
+        # 近寄る途中と、近寄り終えた後の、両方から歩き出す（--close なら、どれも近寄り終えてから）
+        waits = [6500] * 5 if "--close" in sys.argv else [2300, 4500, 2300, 4500, 2300]
         for leg in range(1 if mode == "ask" else 5):
             await page.wait_for_timeout(waits[leg])
             start = await page.evaluate("window.__log.length")
@@ -128,12 +128,21 @@ async def main():
                 if stamp - begin >= at:
                     picked.append((stamp - begin, data))
                     at += 0.4
+            # 大きいままの写真（0.2 秒ごと）。ピントや、動きの細かい所を見る
+            if "--frames" in sys.argv:
+                folder = out / f"{mode}-{leg}"
+                folder.mkdir(exist_ok=True)
+                at = 0.0
+                for stamp, data in shots:
+                    if stamp - begin >= at:
+                        (folder / f"{stamp - begin:05.2f}.jpg").write_bytes(base64.b64decode(data))
+                        at += 0.2
             columns = 5
-            sheet = Image.new("RGB", (columns * 384, math.ceil(len(picked) / columns) * 216))
+            sheet = Image.new("RGB", (columns * 480, math.ceil(len(picked) / columns) * 270))
             for i, (t, data) in enumerate(picked):
-                image = Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB").resize((384, 216))
+                image = Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB").resize((480, 270))
                 ImageDraw.Draw(image).text((6, 4), f"{t:.1f}s", fill="yellow")
-                sheet.paste(image, ((i % columns) * 384, (i // columns) * 216))
+                sheet.paste(image, ((i % columns) * 480, (i // columns) * 270))
             sheet.save(out / f"{mode}-{leg}-{place}.jpg", quality=85)
         print(mode, "エラー", errors[:3])
         await browser.close()

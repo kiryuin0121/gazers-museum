@@ -35,7 +35,7 @@ for i, route in enumerate(routes):
     # 右へ回るのを正に
     angle.plot(t, [-math.degrees(a - yaw[0]) for a in yaw], label="頭の向き 度（右が正）")
     angle.plot(t, speed, label="歩く速さ cm/s", alpha=0.6)
-    # 途中で見ている絵
+    # 行く先の絵が目に入っている間
     seen = [f[6] for f in route["frames"]]
     for k, name in enumerate(seen):
         if name and (k == 0 or seen[k - 1] != name):

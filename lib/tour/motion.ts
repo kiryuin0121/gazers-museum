@@ -24,3 +24,21 @@ export function springStep(
   const k = v + omega * d;
   return { x: target + (d + k * dt) * e, v: (v - omega * k * dt) * e };
 }
+
+// 回る向きが入れ替わった回数。回る速さの列を足し合わせ、swing より大きく戻ったときだけ数える
+export function reversals(rates: number[], swing: number, dt: number): number {
+  let count = -1;
+  let side = 0;
+  let angle = 0;
+  // 今の側へ一番進んだ所
+  let far = 0;
+  for (const rate of rates) {
+    angle += rate * dt;
+    if (side === 0 ? Math.abs(angle) > swing : (far - angle) * side > swing) {
+      side = side === 0 ? Math.sign(angle) : -side;
+      far = angle;
+      count++;
+    } else if (side !== 0) far = side * Math.max(side * far, side * angle);
+  }
+  return Math.max(0, count);
+}

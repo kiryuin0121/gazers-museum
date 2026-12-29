@@ -3,7 +3,6 @@ import { STOP_ORDER, VISITOR_FRAME_ID, WALLS } from "@/lib/galleryRoom";
 import { type Painting, paintings } from "@/lib/paintings";
 import { costumes } from "@/lib/portrait/costume";
 import type { PlacedHanging } from "@/lib/roomLayout";
-import type { Sight } from "@/lib/tour/stroll";
 import type { VirtualSpot } from "@/shaders/virtualLight";
 
 // 止まって鑑賞する作品（目が動く作品と、隣の部屋の絵）と、その前の鑑賞位置
@@ -19,6 +18,8 @@ export type TourStop = {
   perimeter: number | null;
   // 材質の中の光だけで照らす絵（本物の灯が無い、隣の部屋の絵）
   still: boolean;
+  // 絵の中心から、額縁の角までの距離（cm）。見つめている絵の外をぼかすのに使う
+  radiusCm: number;
   // 作品を照らすスポットライト
   spot: VirtualSpot;
 };
@@ -60,16 +61,6 @@ function faceCenter({ eyes, eyeRegion }: Painting): [number, number] {
     mean((eye) => rect.x + (eye.iris.x / width) * rect.width),
     mean((eye) => rect.y + (eye.iris.y / height) * rect.height),
   ];
-}
-
-// 歩いている途中で目に入る絵（壁に掛かっている絵すべて）
-export function tourSights(placed: PlacedHanging[]): Sight[] {
-  return placed.map(({ hanging, frameBack: [x, y, z], frameOuter, yaw }) => ({
-    id: hanging.id,
-    center: { x, y, z },
-    facing: yaw,
-    height: frameOuter.height,
-  }));
 }
 
 // 絵の前から正面を向いたまま（toward: 角の側へ頭を回した角度、ラジアン）、部屋の角が画面に入らずに
@@ -175,6 +166,7 @@ export function tourStops(
         ? entry.start + found.wall.length / 2 + found.hanging.along
         : null,
       still: !painting,
+      radiusCm: Math.hypot(found.frameOuter.width, found.frameOuter.height) / 2,
       spot: found.spot,
     };
   });
