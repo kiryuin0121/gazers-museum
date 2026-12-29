@@ -11,6 +11,8 @@ import {
   Fn,
   float,
   floatBitsToUint,
+  max,
+  min,
   mix,
   pass,
   renderOutput,
@@ -22,8 +24,16 @@ import {
   vec4,
 } from "three/tsl";
 import { RenderPipeline, Vector3, type WebGPURenderer } from "three/webgpu";
+import { averageBokeh } from "@/lib/averageBokeh";
 import { tourRuntime } from "@/lib/tour/runtime";
 import { compileGate } from "./ReadyProbe";
+
+// 合焦面から離れて最もぼけるまでの距離（cm）と、ぼけの大きさ: [作品を見ているとき, 部屋全体を見渡しているとき]。
+// 部屋を移る人は、行く先のあちこちへ次々に目を移すので、手前から奥まではっきり見えている
+const BLUR_RANGE_CM = [250, 4000];
+const BLUR_SCALE = [11, 2];
+// ぼけた所の明るさの上限（リニア）
+const BLURRED_PEAK = 0.7;
 
 // 写真らしさの後処理。どれも「気づかれない強さ」に留める（強くすると加工した CG に見える）
 // - ブルーム: しきい値を高くし、金の稜線やニスの最も明るい光だけをにじませる
@@ -53,6 +63,11 @@ export default function Effects({
 
   // 合焦する距離（カメラの向きに沿った距離、cm）。毎フレーム、絵までの距離に追従させる
   const focus = useMemo(() => uniform(200), []);
+  // ぼけ方: 合焦面から離れて最もぼけるまでの距離（cm）と、ぼけの大きさ。敷居をまたぐ間は広く・弱くする
+  const blur = useMemo(
+    () => ({ range: uniform(BLUR_RANGE_CM[0]), scale: uniform(0) }),
+    [],
+  );
 
   const pipeline = useMemo(() => {
     const p = new RenderPipeline(gl);
@@ -78,18 +93,33 @@ export default function Effects({
       DEBUG_NAN ? vec4(1, 0, 1, 1) : vec4(0, 0, 0, 1),
       rawColor,
     ) as unknown as typeof rawColor;
+    // ぼかしの処理は、周りの画素の最大値を残す。金の額縁の 1 画素だけの照り返しが光の粒に広がって
+    // きらめくので、ぼける所ほど、明るさの上限を下げてから渡す（合焦した所は変えない）
+    const defocus = smoothstep(
+      0,
+      blur.range,
+      scenePass.getViewZNode().negate().sub(focus).abs(),
+    );
+    const peak = max(max(color.r, color.g), color.b);
+    const limit = mix(float(8), float(BLURRED_PEAK), defocus.mul(4).min(1));
+    const tamed = vec4(
+      color.rgb.mul(min(float(1), limit.div(max(peak, 1e-4)))),
+      color.a,
+    ) as unknown as typeof color;
     // 合焦面から 2.5m 離れると最もぼける（作り直しの批評 round 1: 3.5m では壁沿いの奥のぼけが弱かった）。
     // ぼけの大きさは強さで変える
     const hdr =
       depthOfField > 0 && focusTarget
-        ? (dof(
-            color,
-            scenePass.getViewZNode(),
-            focus,
-            float(250),
-            // 標準（1）の強さは、ユーザーが比較画像の弱と強の中間を選んだもの
-            float(11 * depthOfField),
-            // 型の定義では vec4 のノードとして扱えないが、描画の結果の色（vec4）を返す
+        ? (averageBokeh(
+            dof(
+              tamed,
+              scenePass.getViewZNode(),
+              focus,
+              blur.range as unknown as ReturnType<typeof float>,
+              // 標準（1）の強さは、ユーザーが比較画像の弱と強の中間を選んだもの
+              blur.scale as unknown as ReturnType<typeof float>,
+              // 型の定義では vec4 のノードとして扱えないが、描画の結果の色（vec4）を返す
+            ),
           ) as unknown as typeof color)
         : color;
 
@@ -118,6 +148,7 @@ export default function Effects({
     depthOfField,
     focusTarget,
     focus,
+    blur,
   ]);
 
   useEffect(() => () => pipeline.dispose(), [pipeline]);
@@ -126,6 +157,12 @@ export default function Effects({
   const forward = useMemo(() => new Vector3(), []);
   useFrame((_, delta) => {
     if (focusTarget) {
+      const overview = focusTarget === "tour" ? tourRuntime.overview : 0;
+      const [near, wide] = BLUR_RANGE_CM;
+      blur.range.value = near + (wide - near) * overview;
+      blur.scale.value =
+        depthOfField *
+        (BLUR_SCALE[0] + (BLUR_SCALE[1] - BLUR_SCALE[0]) * overview);
       camera.getWorldDirection(forward);
       if (focusTarget === "tour") toTarget.copy(tourRuntime.focus);
       else toTarget.set(...focusTarget);

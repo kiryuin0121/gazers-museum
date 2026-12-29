@@ -22,6 +22,7 @@ import ViewerInput from "@/components/ViewerInput";
 import { DIAG_ON, diag } from "@/lib/diag";
 import { FANCY_FRAME_02, fitFrame } from "@/lib/frameFit";
 import { findGalleryVariant, galleryVariants } from "@/lib/galleryVariants";
+import { NEXT_ROOM_HANGINGS, NEXT_ROOM_WALLS } from "@/lib/nextRoom";
 import { findPainting } from "@/lib/paintings";
 import { type CameraOrbit, type Params, readParams } from "@/lib/params";
 import { PERF_ON } from "@/lib/perfProbe";
@@ -39,10 +40,11 @@ import AdaptiveResolution from "./AdaptiveResolution";
 import DebugHud from "./DebugHud";
 import Effects from "./Effects";
 import Frame from "./Frame";
-import GalleryRoom, { CEILING_COLOR } from "./GalleryRoom";
+import GalleryRoom from "./GalleryRoom";
 import { DeferredEyePainting } from "./HungPicture";
 import RailFrame from "./RailFrame";
 import ReadyProbe from "./ReadyProbe";
+import { CEILING_COLOR } from "./RoomParts";
 import TourCamera from "./TourCamera";
 
 declare module "@react-three/fiber" {
@@ -195,10 +197,19 @@ export default function Scene() {
 
   // 止まって鑑賞する作品（一周する順）と、最初に立つ作品（?stop=）
   const placed = useMemo(
-    () => placeHangings(variant, monaLisaFrame),
+    () => [
+      ...placeHangings(variant, monaLisaFrame),
+      ...placeHangings(variant, monaLisaFrame, {
+        hangings: NEXT_ROOM_HANGINGS,
+        walls: NEXT_ROOM_WALLS,
+      }),
+    ],
     [variant, monaLisaFrame],
   );
-  const stops = useMemo(() => tourStops(placed), [placed]);
+  const stops = useMemo(
+    () => tourStops(placed, window.innerWidth / window.innerHeight),
+    [placed],
+  );
   // モナリザの絵と額縁の、材質の中で計算するスポットライト（本物の灯が照らしていない分）
   const monaLisaSpot = useMemo(() => {
     const mona = stops.find((s) => s.id === "mona-lisa");
@@ -309,6 +320,7 @@ export default function Scene() {
           <GalleryRoom
             variant={variant}
             monaLisa={monaLisaFrame}
+            monaLisaLip={frameLip}
             activeStop={stop.id}
           />
           {railFrame ? (
@@ -396,17 +408,19 @@ function DiagProbe() {
 function PerfProbe() {
   const gl = useThree((state) => state.gl) as unknown as THREE.WebGPURenderer;
   const scene = useThree((state) => state.scene);
+  const camera = useThree((state) => state.camera);
   // 材質を 1 つずつ差し替えて測るために、シーンと three を開く（?perf のときだけ）
   useLayoutEffect(() => {
     Object.assign(window, {
       __scene: scene,
       __THREE: THREE,
       __tour: tourRuntime,
+      __camera: camera,
       __gl: gl,
       __viewer: useViewerStore,
       __tracker: trackerStats,
     });
-  }, [scene, gl]);
+  }, [scene, gl, camera]);
   const frame = useRef(0);
   useFrame(() => {
     frame.current += 1;

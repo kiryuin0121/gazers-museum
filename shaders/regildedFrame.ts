@@ -1,5 +1,6 @@
 import type { Texture } from "three";
 import {
+  cameraProjectionMatrix,
   float,
   floor,
   fract,
@@ -11,11 +12,15 @@ import {
   mx_cell_noise_float,
   normalMap,
   positionLocal,
+  positionView,
+  screenSize,
   smoothstep,
   texture,
+  transformNormalToView,
   uv,
   vec2,
   vec3,
+  vec4,
   vertexColor,
 } from "three/tsl";
 import type { Node } from "three/webgpu";
@@ -37,6 +42,48 @@ import { noise4, project3 } from "./noiseTexture";
 const GOLD = vec3(1.0, 0.67, 0.28);
 const GRIME = vec3(0.12, 0.06, 0.028);
 const BOLE = vec3(0.26, 0.075, 0.035);
+
+// 遠くの額縁（1 画素に入る大きさが凹凸より大きい所）で、凹凸をならす割合。止まって見る距離では 0。
+// 彫刻の凹凸を 1 画素ずつ拾うと、歩くにつれて画素ごとに別の面が当たり、額縁だけが砂粒のように点滅する
+const FAR_CM: [number, number] = [0.5, 1.6];
+export function farGold() {
+  // 1 画素の高さ（cm）= 奥行き × 2 ÷（投影行列の縦の倍率 × 画面の縦の画素数）
+  const scale = cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y;
+  const pixel = positionView.z.negate().mul(2).div(scale.mul(screenSize.y));
+  return smoothstep(FAR_CM[0], FAR_CM[1], pixel);
+}
+// ならした先: 額縁の正面を向いた、彫刻全体の平均の色と艶の面
+const FAR_COLOR = vec3(0.45, 0.27, 0.1);
+// 彫刻の溝の暗さ（AO の画像）の平均
+const AO_MEAN = 0.83;
+export const FAR_FACING = vec3(0, 0, 1);
+function settleFar(
+  surface: {
+    colorNode: Node<"vec3">;
+    metalnessNode: Node<"float">;
+    roughnessNode: Node<"float">;
+    normalNode: Node<"vec3">;
+    aoNode: Node<"float">;
+    emissiveNode: Node<"vec3">;
+  },
+  amount: number,
+  // 平均の色に残す、彫りの濃淡（1 が平均）
+  relief: Node<"float"> = float(1),
+) {
+  const far = farGold().mul(amount);
+  return {
+    colorNode: mix(surface.colorNode, FAR_COLOR.mul(relief), far),
+    metalnessNode: mix(surface.metalnessNode, float(0.85), far),
+    roughnessNode: mix(surface.roughnessNode, float(0.66), far),
+    normalNode: mix(
+      surface.normalNode,
+      transformNormalToView(FAR_FACING),
+      far,
+    ).normalize(),
+    aoNode: mix(surface.aoNode, float(0.8), far),
+    emissiveNode: mix(surface.emissiveNode, GOLD.mul(0.014), far),
+  };
+}
 
 // 金箔の 1 枚ごとのむらと、細かな凹凸（額縁のローカル座標、cm）
 function gildingSurface() {
@@ -177,16 +224,21 @@ export function regildedFrameNodes(
     float(1).sub(clampedTilt.dot(clampedTilt)).max(0).sqrt(),
   );
 
-  return {
-    // 光の弱い所の金がカーキ色に寄らないよう、わずかに赤い側へ（見切りほどは寄せない）
-    colorNode: colorNode.mul(vec3(1.0, 0.95, 0.88)),
-    metalnessNode,
-    roughnessNode,
-    normalNode: normalMap(tangentNormal.mul(0.5).add(0.5)),
-    emissiveNode,
-    // AO は間接光だけに掛かる。溝が黒く抜けないよう、下限を持たせる
-    aoNode: ao.mul(0.65).add(0.35),
-  };
+  return settleFar(
+    {
+      // 光の弱い所の金がカーキ色に寄らないよう、わずかに赤い側へ（見切りほどは寄せない）
+      colorNode: colorNode.mul(vec3(1.0, 0.95, 0.88)),
+      metalnessNode,
+      roughnessNode,
+      normalNode: normalMap(tangentNormal.mul(0.5).add(0.5)),
+      emissiveNode,
+      // AO は間接光だけに掛かる。溝が黒く抜けないよう、下限を持たせる
+      aoNode: ao.mul(0.65).add(0.35),
+    },
+    0.75,
+    // 溝の暗さの画像は、遠くでは周りと平均されて読まれるので、濃淡を強めても点滅しない
+    ao.sub(AO_MEAN).mul(2.6).add(1).clamp(0.35, 1.5),
+  );
 }
 
 // 内側と外側の縁（材質 moulding）。断面の形を一周させたもので、
@@ -222,19 +274,22 @@ export function gildedMouldingNodes() {
     roughnessJitter: surface.roughness.mul(0.5),
     wearPatches: streakWear,
   });
-  return {
-    // 平らな縁は溝の赤茶が無いぶん、黄色い金の鏡面がそのまま出て、彫刻の帯より冷たく見える。
-    // 帯の見た目の平均に合わせて、わずかに赤い側へ寄せる
-    colorNode: colorNode.mul(vec3(1.0, 0.92, 0.82)),
-    metalnessNode,
-    roughnessNode,
-    normalNode: normalMap(
-      vec3(surface.microNormal.mul(0.8).add(undulation), 1)
-        .normalize()
-        .mul(0.5)
-        .add(0.5),
-    ),
-    aoNode: max(float(1).sub(cavity.mul(0.6)), 0.2),
-    emissiveNode,
-  };
+  return settleFar(
+    {
+      // 平らな縁は溝の赤茶が無いぶん、黄色い金の鏡面がそのまま出て、彫刻の帯より冷たく見える。
+      // 帯の見た目の平均に合わせて、わずかに赤い側へ寄せる
+      colorNode: colorNode.mul(vec3(1.0, 0.92, 0.82)),
+      metalnessNode,
+      roughnessNode,
+      normalNode: normalMap(
+        vec3(surface.microNormal.mul(0.8).add(undulation), 1)
+          .normalize()
+          .mul(0.5)
+          .add(0.5),
+      ),
+      aoNode: max(float(1).sub(cavity.mul(0.6)), 0.2),
+      emissiveNode,
+    },
+    0.7,
+  );
 }

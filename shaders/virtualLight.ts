@@ -1,8 +1,11 @@
 import {
   cameraPosition,
+  dFdx,
+  dFdy,
   dot,
   float,
   max,
+  min,
   mix,
   normalWorldGeometry,
   positionWorld,
@@ -69,6 +72,19 @@ export function spotDirection(spot: SpotUniforms) {
   return spot.position.sub(positionWorld).normalize();
 }
 
+// 遠くの細かい凹凸の照りをならす。1 画素の中で法線が大きく変わる所は、その散らばりの分だけ粗い面として扱う
+// （そのままだと、歩くにつれて 1 画素の照り返しが点いたり消えたりして、きらめく）
+export function steadyRoughness(
+  roughness: Node<"float">,
+  normal: Node<"vec3">,
+) {
+  const dx = dFdx(normal);
+  const dy = dFdy(normal);
+  const spread = min(dot(dx, dx).add(dot(dy, dy)).mul(0.5), 0.35);
+  const alpha = roughness.mul(roughness);
+  return pow(alpha.mul(alpha).add(spread), 0.25).min(1);
+}
+
 // 鏡面反射（正規化した Blinn-Phong で GGX を近似）。粗さは three.js と同じ意味（0〜1）
 export function specularLobe(
   lightDir: Node<"vec3">,
@@ -124,4 +140,12 @@ export function setSpotUniforms(
   target.coneCos.value = Math.cos(spot.angle);
   target.penumbraCos.value = Math.cos(spot.angle * (1 - spot.penumbra));
   target.radiance.value.set(spot.color).multiplyScalar(spot.intensity * scale);
+}
+
+// 灯を、点 (0, centerZ) を通る縦の軸のまわりに 180° 回す（2 回で元に戻る。隣の部屋の向きの入れ替え）
+export function turnSpotUniforms(target: SpotUniforms, centerZ: number) {
+  const p = target.position.value;
+  p.set(-p.x, p.y, 2 * centerZ - p.z);
+  const d = target.direction.value;
+  d.set(-d.x, d.y, -d.z);
 }

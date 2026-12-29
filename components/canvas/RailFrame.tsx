@@ -23,6 +23,7 @@ import {
   type SpotUniforms,
   spotDirection,
   spotIrradiance,
+  steadyRoughness,
 } from "@/shaders/virtualLight";
 
 // 彫刻の 1 辺のスキャンから組み立てた額縁（tools/frames/build_rail_frame.py）。
@@ -61,7 +62,8 @@ export default function RailFrame({
     const carved = new MeshStandardNodeMaterial({ side: DoubleSide });
     carved.colorNode = nodes.colorNode;
     carved.metalnessNode = nodes.metalnessNode;
-    carved.roughnessNode = nodes.roughnessNode;
+    const carvedRoughness = steadyRoughness(nodes.roughnessNode, normalWorld);
+    carved.roughnessNode = carvedRoughness;
     carved.normalNode = nodes.normalNode;
     carved.aoNode = nodes.aoNode;
     // 材質の中の光: 焼き込んだ凹凸の法線で受け、溝の奥（AO）には届きにくくする
@@ -81,7 +83,10 @@ export default function RailFrame({
             normal: normalWorld,
           })
         : null;
-    const carvedVirtual = virtual(nodes);
+    const carvedVirtual = virtual({
+      ...nodes,
+      roughnessNode: carvedRoughness,
+    });
     carved.emissiveNode = carvedVirtual
       ? nodes.emissiveNode.add(carvedVirtual)
       : nodes.emissiveNode;
@@ -99,10 +104,17 @@ export default function RailFrame({
     const moulding = new MeshStandardNodeMaterial();
     moulding.colorNode = mouldingNodes.colorNode;
     moulding.metalnessNode = mouldingNodes.metalnessNode;
-    moulding.roughnessNode = mouldingNodes.roughnessNode;
+    const mouldingRoughness = steadyRoughness(
+      mouldingNodes.roughnessNode,
+      normalWorld,
+    );
+    moulding.roughnessNode = mouldingRoughness;
     moulding.normalNode = mouldingNodes.normalNode;
     moulding.aoNode = mouldingNodes.aoNode;
-    const mouldingVirtual = virtual(mouldingNodes);
+    const mouldingVirtual = virtual({
+      ...mouldingNodes,
+      roughnessNode: mouldingRoughness,
+    });
     moulding.emissiveNode = mouldingVirtual
       ? mouldingNodes.emissiveNode.add(mouldingVirtual)
       : mouldingNodes.emissiveNode;

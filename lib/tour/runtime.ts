@@ -1,5 +1,6 @@
 import { Vector3 } from "three/webgpu";
 import { create } from "zustand";
+import { smoothstep } from "./motion";
 
 // 見て回る動きの状態（段階 5b）。
 // 毎フレーム変わる値は、React の再描画を起こさないように、ふつうのオブジェクトに置く（TourCamera が書き、照明・ピント・目が読む）。
@@ -15,8 +16,15 @@ export const tourRuntime = {
   walking: false,
   // 歩いている向きの、次に着く作品（止まっているときはその作品）
   approaching: -1,
+  // 目が動かない作品（材質の中の光だけで照らす）の id
+  stillIds: [] as string[],
+  // 隣の部屋の向き。false: 手前の敷居がこの部屋の入口につながる（出ていく側）、
+  // true: 奥の敷居がつながる（入ってくる側）。lib/nextRoom.ts
+  roomTurned: false,
   // ピントを合わせる点（部屋の座標）
   focus: new Vector3(),
+  // 部屋全体を見渡している割合（0〜1）。敷居をまたぐ間は、手前から奥までピントが合って見える
+  overview: 0,
 };
 
 // 2 つの作品の間のどこにいるか: s を含む区間の作品 a（後ろ）と b（前）、その間の割合（0〜1）。向きによらない
@@ -33,18 +41,21 @@ export function tourLeg(): { a: number; b: number; frac: number } {
   return { a, b, frac: Math.min(1, Math.max(0, (local - s0) / (s1 - s0))) };
 }
 
-const smoothstep = (e0: number, e1: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
-  return t * t * (3 - 2 * t);
-};
-
 // 本物のスポットライト（1 灯）をどの作品に置き、どれだけの強さにするか。
 // 前半は後ろの作品で弱まり、後半は前の作品で強まる。弱めた分は、その作品の材質の中の光が補う
 export function realLightState(): { stop: number; weight: number } {
   const { a, b, frac } = tourLeg();
-  return frac < 0.5
-    ? { stop: a, weight: 1 - smoothstep(0.1, 0.45, frac) }
-    : { stop: b, weight: smoothstep(0.55, 0.9, frac) };
+  const stop = frac < 0.5 ? a : b;
+  // 目が動かない作品は、材質の中の光だけで照らす
+  if (tourRuntime.stillIds.includes(tourRuntime.stopIds[stop]))
+    return { stop, weight: 0 };
+  return {
+    stop,
+    weight:
+      frac < 0.5
+        ? 1 - smoothstep(0.1, 0.45, frac)
+        : smoothstep(0.55, 0.9, frac),
+  };
 }
 
 // 床の映り込みの強さ（区間の中ほどで 0。映り込ませる壁をそこで入れ替える）
