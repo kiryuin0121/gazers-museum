@@ -48,7 +48,6 @@ export type Params = {
   fov: number | null;
   // ピントの深さの強さ（?dof=0 で無し、1 が標準）
   dof: number | null;
-  // 床の比較用（段階 5a の作り直し 2。決めたら外す）: 明るさの倍率、青みの段階（0〜2）、石灰の白の強さ
   // 描画の細かさ（devicePixelRatio の代わり。比較用）
   dpr: number | null;
 };

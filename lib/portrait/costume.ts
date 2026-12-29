@@ -17,6 +17,14 @@ export type Costume = {
   // 描かれた目のおおよその位置（絵の左上を原点とした 0〜1）。鑑賞の視点を置くのに使う
   eyesAt: { x: number; y: number };
   prompt: {
+    // 原画の時代（例: 1530s）と、手本にする画家
+    period: string;
+    master: string;
+    // 首が入っていく物（例: the linen collar）
+    neck: string;
+    // 顔の筆づかいの手本にする、原画の中の物。描く指示と、判定で並べて見る物
+    paintedLike: string;
+    judgedBeside: string;
     // 切り出した範囲に写る、残す物
     keep: string;
     // 髪が衣装のどこにどう掛かるか

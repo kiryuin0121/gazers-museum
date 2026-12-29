@@ -15,7 +15,7 @@ import {
 import { openStudio, usePortraitStore } from "@/stores/portrait";
 import { useViewerStore } from "@/stores/viewer";
 import CameraView from "./CameraView";
-import { FILE_ISSUES } from "./messages";
+import { FILE_ISSUES, NOT_PREPARED } from "./messages";
 
 const button =
   "min-h-11 cursor-pointer border border-white/50 px-4 py-3 text-left disabled:cursor-default disabled:opacity-40";
@@ -44,7 +44,8 @@ export default function PortraitPanel() {
     open.current = true;
     openStudio();
     panel.current?.focus();
-    const watching = useViewerStore.getState().source === "camera";
+    const { source, starting } = useViewerStore.getState();
+    const watching = source === "camera" || starting;
     if (watching) startPointerInput();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") close(false);
@@ -68,12 +69,16 @@ export default function PortraitPanel() {
     if (!chosen) return;
     setReading(true);
     setMessage(null);
+    const studio = openStudio();
     try {
-      const result = await capture(
-        openStudio(),
-        await fileSource(chosen),
-        "accept",
-      );
+      await studio.ready;
+    } catch {
+      setMessage(NOT_PREPARED);
+      setReading(false);
+      return;
+    }
+    try {
+      const result = await capture(studio, await fileSource(chosen), "accept");
       if (result.issue === null) return send(result.captured);
       setMessage(`${FILE_ISSUES[result.issue]}。別の写真を選んでください`);
     } catch {
@@ -195,9 +200,11 @@ export default function PortraitPanel() {
         ) : (
           <CameraView
             onCapture={send}
-            onFail={() => {
+            onFail={(prepared) => {
               setMessage(
-                "カメラを使えませんでした。ブラウザでカメラを許可するか、写真を選んでください",
+                prepared
+                  ? "カメラを使えませんでした。ブラウザでカメラを許可するか、写真を選んでください"
+                  : NOT_PREPARED,
               );
               setStep("consent");
             }}

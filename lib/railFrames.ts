@@ -1,4 +1,5 @@
 import built from "@/public/models/green-man/frames.json";
+import { isCoarsePointer } from "./tracking/units";
 
 // 彫刻の 1 辺のスキャンから組み立てた額縁の設定（tools/frames/build_rail_frame.py が書き出す）
 export type RailFrameMeta = {
@@ -29,6 +30,16 @@ export const GREEN_MAN = {
   scanMedianLuminance: built.scanMedianLuminance ?? 0.05,
   frames: built.frames as RailFrameMeta[],
 };
+
+// 額縁の質感（色、法線、AO）。同じ URL の組で読むと、どの額縁も同じテクスチャを使う。
+// スマホとタブレットは、画面の画素に対して細かすぎるので、半分の大きさの版にする（tools/frames/shrink_rail_textures.py）
+export function railTextures(): string[] {
+  const { color, normal, ao } = GREEN_MAN.textures;
+  const files = [color, normal, ao];
+  return isCoarsePointer()
+    ? files.map((file) => file.replace(".webp", "_half.webp"))
+    : files;
+}
 
 export function findRailFrame(paintingId: string): RailFrameMeta | null {
   return GREEN_MAN.frames.find((frame) => frame.id === paintingId) ?? null;

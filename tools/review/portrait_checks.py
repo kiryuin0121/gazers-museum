@@ -254,7 +254,7 @@ async def main():
                 await page.evaluate(ids, change)
                 await enter()
                 try:
-                    await page.get_by_text("前に描いた絵を開けませんでした").wait_for(timeout=20000)
+                    await page.get_by_text("絵を表示できませんでした" if change == "broken" else "前に描いた絵を開けませんでした").wait_for(timeout=20000)
                     report(f"{name}があっても展示室が開く", await page.locator("canvas").first.is_visible() and await button.is_visible())
                 except Exception:
                     report(f"{name}があっても展示室が開く", False)

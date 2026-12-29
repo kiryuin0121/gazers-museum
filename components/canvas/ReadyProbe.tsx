@@ -16,7 +16,7 @@ const STABLE_DELTA_S = 0.1;
 const FALLBACK_MS = 5000;
 const FALLBACK_FRAMES = 3;
 // 画面の外の物も含めて描く、準備のフレーム数（段階 5b）。
-// compileAsync は画面に映る物しかコンパイルせず、後処理の描画先とも条件が違うので、
+// compileAsync は画面に映る物しかコンパイルしないので、
 // 歩いて初めて画面に入った額縁や絵で、シェーダーのコンパイルの止まり（0.2 秒ほど）が起きていた。
 // 読み込み画面の裏で、すべての物と影を実際の描画で一度描いておく
 const WARMUP_FRAMES = 3;

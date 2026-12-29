@@ -1,13 +1,14 @@
 import { diag } from "@/lib/diag";
 import { useViewerStore } from "@/stores/viewer";
 import { FaceTracker } from "./faceTracker";
-import { defaultAssumptions } from "./units";
+import { defaultAssumptions, isCoarsePointer } from "./units";
 
 // 見ている人の入力の切り替え（段階 6）。入口のモーダルと、画面の左下の切り替えボタンから呼ぶ。
 // カメラの許可は、ボタンを押した瞬間（ユーザーの操作の中）でしか求められないので、
 // どちらの関数もクリックの処理の中から直接呼ぶこと
 
 let video: HTMLVideoElement | null = null;
+// 準備中（許可を待つ間など）の物も入れておき、いつでも止められるようにする
 let tracker: FaceTracker | null = null;
 
 // 映像を受ける video 要素（ViewerInput が置く）
@@ -25,7 +26,15 @@ export function startPointerInput() {
   stopCamera();
   useViewerStore
     .getState()
-    .set({ source: "mouse", present: false, message: null });
+    .set({ source: "mouse", present: false, starting: false, message: null });
+}
+
+// カメラを使えなくなったので、マウス・タッチに切り替えて知らせる
+function fallBack(reason: string, detail = "") {
+  startPointerInput();
+  useViewerStore.getState().set({
+    message: `${reason}、${isCoarsePointer() ? "タッチ" : "マウス"}で鑑賞します${detail}`,
+  });
 }
 
 // 確認用（?fakecam）: カメラの代わりに、モナリザの顔のまわりを切り出した画像を推論にかける。
@@ -93,22 +102,21 @@ export async function startCameraInput() {
         trackedFrames: useViewerStore.getState().trackedFrames + 1,
       });
     },
-    await fakeCameraSource(),
+    fakeCameraSource,
+    () => {
+      if (tracker === next) fallBack("カメラが止まったため");
+    },
   );
+  tracker = next;
   try {
     await next.start();
-    tracker = next;
     set({ source: "camera", starting: false });
     diag("カメラの開始: 完了");
   } catch (error) {
     diag(`カメラの開始: 失敗 ${(error as Error).message}`);
     next.stop();
-    set({
-      source: "mouse",
-      starting: false,
-      message: `カメラを使えなかったため、${
-        window.matchMedia("(pointer: coarse)").matches ? "タッチ" : "マウス"
-      }で鑑賞します（${(error as Error).message}）`,
-    });
+    // 準備の途中で別の入力に切り替えたときは、何も知らせない
+    if (tracker !== next) return;
+    fallBack("カメラを使えなかったため", `（${(error as Error).message}）`);
   }
 }

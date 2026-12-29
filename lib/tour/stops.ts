@@ -1,10 +1,5 @@
 import type { StandingView } from "@/components/canvas/StandingViewer";
-import {
-  STOP_ORDER,
-  VISITOR_FRAME_ID,
-  WALLS,
-  wallRight,
-} from "@/lib/galleryRoom";
+import { STOP_ORDER, VISITOR_FRAME_ID, WALLS } from "@/lib/galleryRoom";
 import { type Painting, paintings } from "@/lib/paintings";
 import { costumes } from "@/lib/portrait/costume";
 import type { PlacedHanging } from "@/lib/roomLayout";
@@ -38,26 +33,6 @@ export const PERIMETER = (() => {
   });
   return { walls, length: start };
 })();
-
-// 周長の座標の点（床の上の x、z）と、その壁の法線
-export function perimeterPoint(p: number): {
-  x: number;
-  z: number;
-  normal: [number, number];
-} {
-  const q = ((p % PERIMETER.length) + PERIMETER.length) % PERIMETER.length;
-  const entry =
-    PERIMETER.walls.find((w) => q < w.start + w.wall.length) ??
-    PERIMETER.walls[PERIMETER.walls.length - 1];
-  const { wall } = entry;
-  const r = wallRight(wall);
-  const t = q - entry.start - wall.length / 2;
-  return {
-    x: wall.center[0] + r[0] * t,
-    z: wall.center[2] + r[2] * t,
-    normal: [wall.normal[0], wall.normal[2]],
-  };
-}
 
 // 立つ人の視点の縦の画角（Scene.tsx の Canvas の fov）
 const STANDING_FOV_DEG = 55;

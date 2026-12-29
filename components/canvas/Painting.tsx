@@ -212,6 +212,10 @@ export function StillPainting({
     () => paintingEmissive(spot, finish, colorNode),
     [spot, finish, colorNode],
   );
+  const shadedColor = useMemo(
+    () => colorNode.mul(finish.lipShade),
+    [colorNode, finish],
+  );
   // 順番の画像が無い絵では、絵そのものを読んでおく（同じ画像なので、余分な読み込みは無い）
   const orderMap = useDecodedTexture(
     dissolve?.order ?? painting.base.file,
@@ -235,7 +239,7 @@ export function StillPainting({
     >
       <planeGeometry args={[width, height]} />
       <meshPhysicalNodeMaterial
-        colorNode={colorNode.mul(finish.lipShade)}
+        colorNode={shadedColor}
         normalNode={finish.normalNode}
         roughnessNode={finish.roughnessNode}
         emissiveNode={emissive}
@@ -430,6 +434,7 @@ export default function Painting({
     },
   });
   const setDebug = useDebugStore((state) => state.set);
+  const debug = useMemo(() => readParams().debug, []);
   const lastDebugWrite = useRef(0);
 
   const gaze = useMemo(() => new GazeEngine(), []);
@@ -594,7 +599,7 @@ export default function Painting({
     surface.uniforms.lidShadow.value = settings.lidShadow;
 
     // 確認用の表示（?debug）へ、目ごとの角度と虹彩のずれを送る（0.15 秒ごと）
-    if (clock.elapsedTime - lastDebugWrite.current > 0.15) {
+    if (debug && clock.elapsedTime - lastDebugWrite.current > 0.15) {
       lastDebugWrite.current = clock.elapsedTime;
       setDebug({
         gazeState: output.state,
@@ -614,13 +619,18 @@ export default function Painting({
     () => paintingEmissive(spot, finish, surface.colorNode),
     [spot, finish, surface],
   );
+  // 描き直すたびに新しいノードにすると、裏でコンパイルした材質が使われず、いちばん重いシェーダーを組み立て直す
+  const shadedColor = useMemo(
+    () => surface.colorNode.mul(finish.lipShade),
+    [surface, finish],
+  );
 
   return (
     // 光を受ける絵。絵の具の層の上に、透明なニスの層（クリアコート）を重ねる
     <mesh ref={mesh} receiveShadow>
       <planeGeometry args={[width, height]} />
       <meshPhysicalNodeMaterial
-        colorNode={surface.colorNode.mul(finish.lipShade)}
+        colorNode={shadedColor}
         normalNode={finish.normalNode}
         roughnessNode={finish.roughnessNode}
         emissiveNode={emissive}

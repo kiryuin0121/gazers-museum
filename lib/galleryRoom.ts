@@ -34,7 +34,7 @@ export type Hanging = {
   along: number;
   // 絵の中心の床からの高さ（cm）
   centerHeight: number;
-  // stop: 止まって鑑賞する枠（目が動く作品か、その予定の枠）。dummy: 通り過ぎる絵
+  // stop: 止まって鑑賞する枠（目が動く作品、来館者の肖像、近寄って見る絵）。dummy: 通り過ぎる絵
   kind: "stop" | "dummy";
   title: string;
   artist: string;
@@ -203,7 +203,7 @@ export const HANGINGS: Hanging[] = [
     title: "真珠の耳飾りの少女",
     artist: "フェルメール",
     sizeCm: { width: 39, height: 44.5 },
-    // 目が動くのは段階 9 から。それまでは目の動かない画像
+    // 目元の層が届くまで見せる、止まった画像
     image: "/paintings/gallery/girl-with-a-pearl-earring.webp",
     frame: "giltNarrow",
   },
@@ -273,11 +273,11 @@ export const HANGINGS: Hanging[] = [
     along: 0,
     centerHeight: EYE_LINE_CM,
     kind: "stop",
-    // 段階 10 で目が動く作品にした（目元の層が届くまでは、この止まった画像）
     title: "kiryuin0121",
     artist: "きりゅういんしょーん",
     sizeCm: { width: 58, height: 58 },
-    image: "/paintings/gallery/kiritan.webp",
+    // 目が動く絵と同じ画像（同じ大きさなので、テクスチャを使い回す）
+    image: "/paintings/kiritan/base.webp",
     frame: "giltNarrow",
   },
   dummy(
@@ -304,10 +304,6 @@ export const STOP_ORDER = [
   VISITOR_FRAME_ID,
   "straw-hat",
 ];
-
-export function findHanging(id: string | null): Hanging | null {
-  return HANGINGS.find((h) => h.id === id) ?? null;
-}
 
 // 部屋の中から壁を見たときの右向き（= 見る向き × 上 = -法線 × 上）。PlaneGeometry の +x を wallYaw で回した向きと同じ
 export function wallRight(wall: Wall): [number, number, number] {

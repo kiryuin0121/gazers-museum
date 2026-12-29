@@ -221,7 +221,7 @@ export function createWalker(
     turnPoint(out.focus);
   };
 
-  // 今の位置から作品 k まで、一周の向き direction の側を通る曲線
+  // 今の位置から作品 k まで、turnSide の側へ回って着く曲線
   const curveTo = (k: number, turnSide: number, jitter: number) => {
     const w = state;
     const goal = standAt(k);

@@ -39,19 +39,20 @@ export function alignHead(
 ): Fit {
   const p = { dx: 0, dy: 0, scale: 1, angle: 0, gain: 1, bias: 0 };
   let residual = 0;
+  // 原画の切り出し
+  const crop = raster(Math.round(rect.size), Math.round(rect.size), 3);
+  for (let y = 0; y < crop.height; y++)
+    for (let x = 0; x < crop.width; x++)
+      sampleInto(
+        base,
+        rect.x + ((x + 0.5) * rect.size) / crop.width - 0.5,
+        rect.y + ((y + 0.5) * rect.size) / crop.height - 0.5,
+        crop.data,
+        (y * crop.width + x) * 3,
+      );
   for (const n of LEVELS) {
     // 縮めた原画の切り出しと、縮めた描き替えの絵
     const reference = raster(n, n, 3);
-    const crop = raster(Math.round(rect.size), Math.round(rect.size), 3);
-    for (let y = 0; y < crop.height; y++)
-      for (let x = 0; x < crop.width; x++)
-        sampleInto(
-          base,
-          rect.x + ((x + 0.5) * rect.size) / crop.width - 0.5,
-          rect.y + ((y + 0.5) * rect.size) / crop.height - 0.5,
-          crop.data,
-          (y * crop.width + x) * 3,
-        );
     reference.data.set(shrink(crop, n, n).data);
     const target = luminancePlane(reference);
     const source = luminancePlane(shrink(head, n, n));

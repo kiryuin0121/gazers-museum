@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { paintings } from "@/lib/paintings";
 
 // 展示の入場の状態。Canvas の中（描画の準備ができたか）と外の HTML（ローディング画面、BGM）で共有する
 type ExhibitState = {
@@ -29,11 +30,7 @@ export const useExhibitStore = create<ExhibitState>((set) => ({
 }));
 
 // 目元の層を裏で読む順番（鑑賞を始める作品を先に）。その前の作品が入れ替わってから読み始める
-export const EYE_LOAD_ORDER = [
-  "mona-lisa",
-  "girl-with-a-pearl-earring",
-  "kiritan",
-];
+export const EYE_LOAD_ORDER = paintings.map(({ id }) => id);
 export function eyesLoadAfter(id: string): string | null {
   const i = EYE_LOAD_ORDER.indexOf(id);
   // 一覧に無い絵（来館者の肖像）は、最後に読む

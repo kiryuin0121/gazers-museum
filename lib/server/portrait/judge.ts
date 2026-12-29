@@ -1,3 +1,4 @@
+import type { Costume } from "@/lib/portrait/costume";
 import { type ImageFile, lookAt } from "./openai";
 
 // 写真と絵を並べて見る、自動の目利き。
@@ -64,6 +65,7 @@ export async function checkPhotos(
 
 export async function checkPortrait(
   model: string,
+  costume: Costume,
   photos: ImageFile[],
   original: ImageFile,
   painted: ImageFile,
@@ -74,13 +76,13 @@ export async function checkPortrait(
     signal,
     name: "portrait_check",
     instructions: [
-      "You are the strict quality inspector of a museum. A painter replaced the head of the sitter in a 1530s-style oil painting with a real visitor. Compare the new painting with the photographs and with the painting before the change.",
+      `You are the strict quality inspector of a museum. A painter replaced the head of the sitter in a ${costume.prompt.period}-style oil painting with a real visitor. Compare the new painting with the photographs and with the painting before the change.`,
       "likeness: would a close friend, seeing the painting without being told, name this visitor at once? same_person only if yes. Judge face width, jaw, eye shape and visible eye size, eyelid folds, brow, nose, mouth, ears, hairline, hairstyle, facial hair, glasses, skin tone, age and marks. Ignore the clothing, the lighting, the painting style, a closed mouth instead of a smile, and small differences of head angle.",
       "differences: each concrete facial difference that a friend would notice, naming the part and the direction (for example: 'the jaw is narrower than in the photographs').",
       "defects: only contradictions you can point to: a missing or merged ear, hair that ends in nothing, a neck that does not meet the collar, features of the old sitter left over, clothing that moved or changed, light on the face from the wrong side, a face that is a pasted photograph rather than paint, reflections or doubled rims in glasses, irises of different size, or an iris that is not round. A plain or dark style is not a defect.",
       "sameHair: the visitor would say 'that is my haircut'. False if an ear that the hair hides in the photographs is fully exposed, if loose hair or braids were pulled back, if a fringe is missing or falls differently, or if the hair is clearly longer or shorter. Slightly more or less volume, or a few strands more at the nape, is still true. Hair that passes behind the collar below the jaw is correct.",
       "sameFullness: the cheeks, jawline, the softness under the chin and the neck are as full as in the photographs. False if the visitor would notice that they look slimmer or heavier. Selfies are taken from close by, so a face that is a few percent wider in the painting is still true.",
-      "paintedFace: seen beside the painted glove, collar and fur, the face looks painted by the same hand. False if it looks like a photograph with a warm filter: skin pores, photographic grain, wet highlights, stubble or hair resolved into single photographic hairs.",
+      `paintedFace: seen beside the ${costume.prompt.judgedBeside}, the face looks painted by the same hand. False if it looks like a photograph with a warm filter: skin pores, photographic grain, wet highlights, stubble or hair resolved into single photographic hairs.`,
       "gazeAtViewer: both eyes look at the viewer. eyesClear: both irises are visible, not covered by hair, reflections or frames.",
       "fixes: at most four short English instructions to the painter that would remove the most serious differences and defects. Empty if nothing needs to change.",
     ].join("\n"),

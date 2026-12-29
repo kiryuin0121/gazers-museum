@@ -1,7 +1,11 @@
 import { diag } from "@/lib/diag";
 import type { Vec3 } from "@/stores/viewer";
 import { OneEuroFilter } from "./oneEuroFilter";
-import { type DisplayAssumptions, IRIS_DIAMETER_CM } from "./units";
+import {
+  type DisplayAssumptions,
+  IRIS_DIAMETER_CM,
+  isCoarsePointer,
+} from "./units";
 
 // MediaPipe の本体（wasm、15MB）は CDN から読む。package.json の版と合わせる
 export const WASM_BASE =
@@ -55,8 +59,7 @@ export type TrackedViewer = {
 export function cameraPositionCm(cmPerCssPx: number): { x: number; y: number } {
   const halfW = (window.innerWidth * cmPerCssPx) / 2;
   const halfH = (window.innerHeight * cmPerCssPx) / 2;
-  if (!window.matchMedia("(pointer: coarse)").matches)
-    return { x: 0, y: halfH };
+  if (!isCoarsePointer()) return { x: 0, y: halfH };
   const angle = screen.orientation?.angle ?? 0;
   // 端末を左へ倒した横持ち（90 度）では、上端にあったカメラが左の端に来る
   if (angle === 90) return { x: -halfW, y: 0 };
@@ -140,22 +143,34 @@ export class FaceTracker {
     private getAssumptions: () => DisplayAssumptions,
     private onResult: Listener,
     // 確認用: カメラの代わりに使う画像（?fakecam）。カメラの許可なしで推論と負荷を確かめる
-    private fakeSource: HTMLCanvasElement | null = null,
+    private loadFakeSource: () => Promise<HTMLCanvasElement | null>,
+    // 準備が済んだ後に、カメラか推論が止まった（カメラが外れた、許可が取り消された、Worker が落ちた）
+    private onLost: () => void,
   ) {}
+
+  private fakeSource: HTMLCanvasElement | null = null;
+  private stopped = false;
+  // 準備の途中で止めたときに、待っている処理を終わらせる
+  private abort: (error: Error) => void = () => {};
+
+  private throwIfStopped() {
+    if (this.stopped) throw new Error("準備の途中で止めました");
+  }
 
   private firstResultLogged = false;
 
   async start() {
-    this.rate = window.matchMedia("(pointer: coarse)").matches
-      ? RATE_LOW
-      : RATE_HIGH;
+    this.rate = isCoarsePointer() ? RATE_LOW : RATE_HIGH;
     trackerStats.rate = this.rate;
+    this.fakeSource = await this.loadFakeSource();
+    this.throwIfStopped();
     diag("推論: Worker を作る");
     const worker = new Worker(new URL("./faceWorker.ts", import.meta.url), {
       type: "module",
     });
     this.worker = worker;
     await new Promise<void>((resolve, reject) => {
+      this.abort = reject;
       worker.onmessage = (event) => {
         const data = event.data;
         if (data.type === "ready") {
@@ -176,7 +191,9 @@ export class FaceTracker {
       });
     });
     diag(`推論: Worker の準備完了（${trackerStats.delegate}）`);
+    this.throwIfStopped();
     worker.onmessage = (event) => this.receive(event.data);
+    worker.onerror = () => this.onLost();
 
     if (!this.fakeSource) {
       diag("カメラ: 許可を求める（getUserMedia）");
@@ -188,11 +205,17 @@ export class FaceTracker {
         },
         audio: false,
       });
+      // 許可を待つ間に止められていたら、届いた映像もすぐに止める
+      if (this.stopped) this.stop();
+      this.throwIfStopped();
       diag("カメラ: 許可された");
+      for (const track of this.stream.getTracks())
+        track.addEventListener("ended", () => this.onLost());
       this.video.srcObject = this.stream;
       this.video.muted = true;
       this.video.playsInline = true;
       await this.video.play();
+      this.throwIfStopped();
       diag("カメラ: 映像の再生を始めた");
     }
 
@@ -202,7 +225,9 @@ export class FaceTracker {
   }
 
   stop() {
+    this.stopped = true;
     this.running = false;
+    this.abort(new Error("準備の途中で止めました"));
     for (const track of this.stream?.getTracks() ?? []) track.stop();
     this.worker?.terminate();
     this.worker = null;

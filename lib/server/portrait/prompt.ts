@@ -9,7 +9,7 @@ export function headPrompt(costume: Costume, photoCount: number): string {
       : `Images 2-${photoCount + 1}: photographs of the same real visitor. Image 2 is the front view and decides the face; the others show the sides of the head.`;
   const lines = [
     "INPUTS",
-    "Image 1: a crop from an oil painting of the 1530s, to edit.",
+    `Image 1: a crop from an oil painting of the ${costume.prompt.period}, to edit.`,
     photos,
     "",
     "CHANGE ONLY",
@@ -21,13 +21,13 @@ export function headPrompt(costume: Costume, photoCount: number): string {
     "",
     "POSE",
     "The head keeps the place, size, tilt and slight turn of the old sitter's head: the eyes on the same line, the chin at the same height above the collar. Calm and unsmiling, lips closed, eyes open as far as this person normally opens them, both irises looking straight at the viewer.",
-    `The neck enters the linen collar naturally. ${costume.prompt.hair}`,
+    `The neck enters ${costume.prompt.neck} naturally. ${costume.prompt.hair}`,
     "",
     "KEEP - from image 1, in exactly the same place and size",
     `${costume.prompt.keep}. Do not move, rescale or restyle them.`,
     "",
     "PAINTING",
-    `The visitor sat for this painter. The head is painted with the same thin translucent glazes, the same soft transitions, the same warm varnish and the same darkness as image 1, in the same light: ${costume.prompt.light}. The light, white balance, sharpness and noise of the photographs are not copied. The face is painted by the same hand as the glove and the collar in image 1: forehead, cheeks, nose and jaw are built from a few broad, clearly separated planes of opaque flesh paint, with thin brown glazes in the shadows and short visible brush hatching where the planes meet. Every oily, camera-like skin reflection of the photograph is replaced by a soft, matt, pale stroke of lead white. There are no pores, no photographic skin grain and no wet glints on the skin, lips or eyelids. Stubble is a soft grey-brown glaze with only a few painted strokes, not individual hairs; wrinkles are single soft brush touches. Lips and eyelids have drawn, slightly firm contours, as in a panel by Holbein. Hair is painted as soft, broad masses with a few brush-drawn strands, not as separate photographic hairs. If glasses are worn, the lenses are clear, without reflections, and both eyes are fully visible through them.`,
+    `The visitor sat for this painter. The head is painted with the same thin translucent glazes, the same soft transitions, the same warm varnish and the same darkness as image 1, in the same light: ${costume.prompt.light}. The light, white balance, sharpness and noise of the photographs are not copied. The face is painted by the same hand as ${costume.prompt.paintedLike} in image 1: forehead, cheeks, nose and jaw are built from a few broad, clearly separated planes of opaque flesh paint, with thin brown glazes in the shadows and short visible brush hatching where the planes meet. Every oily, camera-like skin reflection of the photograph is replaced by a soft, matt, pale stroke of lead white. There are no pores, no photographic skin grain and no wet glints on the skin, lips or eyelids. Stubble is a soft grey-brown glaze with only a few painted strokes, not individual hairs; wrinkles are single soft brush touches. Lips and eyelids have drawn, slightly firm contours, as in a panel by ${costume.prompt.master}. Hair is painted as soft, broad masses with a few brush-drawn strands, not as separate photographic hairs. If glasses are worn, the lenses are clear, without reflections, and both eyes are fully visible through them.`,
   ];
   return lines.join("\n");
 }
@@ -42,7 +42,7 @@ export function revisionPrompt(
 ): string {
   return [
     "INPUTS",
-    "Image 1: a crop from an oil painting of the 1530s that shows a real visitor, to edit.",
+    `Image 1: a crop from an oil painting of the ${costume.prompt.period} that shows a real visitor, to edit.`,
     photoCount === 1
       ? "Image 2: a photograph of the visitor."
       : `Images 2-${photoCount + 1}: photographs of the visitor. Image 2 is the front view.`,

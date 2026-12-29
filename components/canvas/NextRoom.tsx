@@ -74,7 +74,7 @@ const ECHO_BACK_WALLS = [ECHO_BACK_WALL];
 const NO_DOORWAYS: WallId[] = [];
 
 // 隣の展示室（lib/nextRoom.ts）。前後の敷居で展示室とつながる。
-// 見る人が 2 枚目の人物画の前を過ぎると、部屋ごと 180° 回して、奥の敷居を展示室の入口に重ねる（tourRuntime.roomTurned）。
+// どちらの敷居も画面に入らないときに、部屋ごと 180° 回して、奥の敷居を展示室の入口に重ねる（tourRuntime.roomTurned）。
 // 物は親の group で回し、材質の中で部屋の座標を使う光と床の板の模様は、uniform の値を回す（材質は作り直さない）
 export function NextRoom({
   textures,

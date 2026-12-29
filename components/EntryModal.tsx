@@ -5,6 +5,7 @@ import {
   startCameraInput,
   startPointerInput,
 } from "@/lib/tracking/inputController";
+import { isCoarsePointer } from "@/lib/tracking/units";
 import { useExhibitStore } from "@/stores/exhibit";
 
 // 展示室に入った直後に、操作方法を選ぶ（段階 6）。見た目は仮（後でユーザーが作る）。
@@ -14,9 +15,7 @@ export default function EntryModal() {
   const entered = useExhibitStore((state) => state.entered);
   const enter = useExhibitStore((state) => state.enter);
   if (!ready || entered) return null;
-  const touch =
-    typeof window !== "undefined" &&
-    window.matchMedia("(pointer: coarse)").matches;
+  const touch = typeof window !== "undefined" && isCoarsePointer();
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 px-4">

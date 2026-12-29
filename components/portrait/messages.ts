@@ -33,6 +33,10 @@ export const FILE_ISSUES: Record<PhotoIssue, string> = {
   blurry: "ぶれています",
 };
 
+// 顔の検出の準備（通信で読む）ができなかった。写真やカメラのせいではない
+export const NOT_PREPARED =
+  "写真を確かめる準備ができませんでした。通信の状態を確かめて、もう一度試してください";
+
 export const STAGES: Record<CommissionStage, string> = {
   checking: "写真を確認しています",
   painting: "肖像を描いています",
@@ -43,6 +47,10 @@ export const STAGES: Record<CommissionStage, string> = {
 export const TROUBLES = {
   unreadable:
     "前に描いた絵を開けませんでした。消して、新しく描くことができます",
+  // 多くは通信の失敗で、絵は無事。隣の「絵を外して消す」を慌てて押さないように、残っていることを伝える
+  unshown:
+    "あなたの絵を表示できませんでした。絵はブラウザに残っています。通信の状態を確かめて、ページを読み込み直してください",
+  unsaved: "この絵はブラウザに保存できませんでした。ページを閉じると消えます",
   undeleted:
     "絵のデータを端末から消せませんでした。ブラウザの設定で、このサイトのデータを消してください",
 };

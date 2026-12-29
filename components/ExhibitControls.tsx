@@ -4,6 +4,7 @@ import {
   startCameraInput,
   startPointerInput,
 } from "@/lib/tracking/inputController";
+import { isCoarsePointer } from "@/lib/tracking/units";
 import { useExhibitStore } from "@/stores/exhibit";
 import { useViewerStore } from "@/stores/viewer";
 import BgmPlayer from "./BgmPlayer";
@@ -13,9 +14,7 @@ export default function ExhibitControls({ hidden }: { hidden: boolean }) {
   const entered = useExhibitStore((state) => state.entered);
   const source = useViewerStore((state) => state.source);
   const starting = useViewerStore((state) => state.starting);
-  const touch =
-    typeof window !== "undefined" &&
-    window.matchMedia("(pointer: coarse)").matches;
+  const touch = typeof window !== "undefined" && isCoarsePointer();
   const pointerLabel = touch ? "タッチ" : "マウス";
 
   return (

@@ -61,12 +61,17 @@ scope.onmessage = async (event: MessageEvent<InitMessage | FrameMessage>) => {
     return;
   }
   const t0 = performance.now();
-  const result = landmarker.detectForVideo(bitmap, timeMs);
-  const inferMs = performance.now() - t0;
   const width = bitmap.width;
   const height = bitmap.height;
+  let face: { x: number; y: number }[] | undefined;
+  try {
+    face = landmarker.detectForVideo(bitmap, timeMs).faceLandmarks[0];
+  } catch (error) {
+    // 1 コマの失敗は「顔が無い」として返す。返事をしないと、次のコマが送られなくなる
+    console.error("顔の検出に失敗しました", error);
+  }
+  const inferMs = performance.now() - t0;
   bitmap.close();
-  const face = result.faceLandmarks[0];
   if (!face) {
     scope.postMessage({ type: "result", points: null, width, height, inferMs });
     return;

@@ -85,6 +85,7 @@ export async function* paintVisitor(
       const painted: ImageFile = { bytes: png, type: "image/png" };
       const check = await checkPortrait(
         settings.judgeModel,
+        costume,
         photos,
         original,
         painted,

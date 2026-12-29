@@ -84,9 +84,15 @@ export default function Sconces({ sconces }: { sconces: PlacedSconce[] }) {
     return root;
   }, [scene]);
 
+  // 部屋が描き直されるたびに作り直さない
+  const objects = useMemo(
+    () => sconces.map(() => template.clone(true)),
+    [sconces, template],
+  );
+
   return (
     <>
-      {sconces.map((s) => {
+      {sconces.map((s, i) => {
         const position = wallToWorld(s.wall, s.wall.center, [
           s.along,
           s.height - ROOM.height / 2,
@@ -95,7 +101,7 @@ export default function Sconces({ sconces }: { sconces: PlacedSconce[] }) {
         return (
           <primitive
             key={`${s.wall.id}-${Math.round(s.along)}`}
-            object={template.clone(true)}
+            object={objects[i]}
             position={position}
             rotation={[0, wallYaw(s.wall), 0]}
             scale={100}

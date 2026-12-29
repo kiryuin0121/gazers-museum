@@ -15,8 +15,6 @@ import EntryModal from "@/components/EntryModal";
 import ExhibitControls from "@/components/ExhibitControls";
 import GazePlot from "@/components/GazePlot";
 
-window.location.search.includes("trackbench");
-
 import LoadingScreen from "@/components/LoadingScreen";
 import PortraitControls from "@/components/portrait/PortraitControls";
 import ViewerInput from "@/components/ViewerInput";
@@ -27,7 +25,7 @@ import { NEXT_ROOM_HANGINGS, NEXT_ROOM_WALLS } from "@/lib/nextRoom";
 import { craquelureNormalFile, findPainting } from "@/lib/paintings";
 import { type CameraOrbit, type Params, readParams } from "@/lib/params";
 import { PERF_ON } from "@/lib/perfProbe";
-import { findRailFrame } from "@/lib/railFrames";
+import { findRailFrame, railTextures } from "@/lib/railFrames";
 import { type MonaLisaFrame, placeHangings } from "@/lib/roomLayout";
 import { tourRuntime } from "@/lib/tour/runtime";
 import { stopSpotUniforms } from "@/lib/tour/stopLights";
@@ -44,7 +42,7 @@ import Frame from "./Frame";
 import GalleryRoom, { WALL_TEXTURE_FILES } from "./GalleryRoom";
 import { DeferredEyePainting } from "./HungPicture";
 import InitialAssets from "./InitialAssets";
-import RailFrame, { RAIL_TEXTURE_FILES } from "./RailFrame";
+import RailFrame from "./RailFrame";
 import ReadyProbe from "./ReadyProbe";
 import { CEILING_COLOR, FLOOR_TEXTURE_FILES } from "./RoomParts";
 import { SCONCE_MODEL_URL } from "./Sconces";
@@ -244,7 +242,7 @@ export default function Scene() {
         FLOOR_TEXTURE_FILES,
         painting.base.file,
         craquelureNormalFile(painting),
-        ...(railFrame ? [RAIL_TEXTURE_FILES] : []),
+        ...(railFrame ? [railTextures()] : []),
         ...hung.flatMap((p) => (p.hanging.image ? [p.hanging.image] : [])),
       ],
       models: [SCONCE_MODEL_URL, ...(railFrame ? [railFrame.file] : [])],
@@ -297,6 +295,10 @@ export default function Scene() {
           const renderer = new THREE.WebGPURenderer({
             // biome-ignore lint/suspicious/noExplicitAny: R3F の既定の引数と WebGPURenderer の引数の型が合わないため
             ...(props as any),
+            // 場面は後処理の描画先へ MSAA 無しで描き、縁は SMAA でならす（Effects）。画面の側も MSAA を切る。
+            // R3F の既定（true）のままだと、前倒しのコンパイル（ReadyProbe）が MSAA 4 倍の条件で行われて 1 つも使われず、
+            // 展示室が出る直前に全部作り直しになる（完了から展示室が出るまで 3.5〜5.1 秒 → 0.5 秒。2026-12-30）
+            antialias: false,
             forceWebGL: params.forceWebGL,
             trackTimestamp: PERF_ON,
           });

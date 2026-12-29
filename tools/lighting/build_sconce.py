@@ -7,6 +7,8 @@
 - 6 本の腕のうち、正面（-90°）の左右 60° にある 2 本（-151° と -32°）を、笠ごと残す
 - 中心の柱と受け皿は、壁の面（y = 0）で半分に切る。壁から生えているように見せる
 - 実寸で幅 約 55cm にする（元のシャンデリアの 0.75 倍）
+- 画像は 1024px に縮める。2048px は約 32 画素/cm あり、いちばん近くの画面（約 9 画素/cm）に対して細かすぎて、
+  GPU のメモリを 3 枚で 64MB 使っていた（1024px で 16MB。2026-12-30）
 - 原点は壁の面の、笠の中心の高さ。glTF では +Z が壁から手前
 
 実行:
@@ -28,6 +30,7 @@ ARM_ANGLES = (-151.0, -32.0)
 ARM_WINDOW_DEG = 25.0
 SHADE_CENTER_Z = -0.466
 SCALE = 0.75
+TEXTURE_SIZE = 1024
 
 
 def part_center(ob):
@@ -119,6 +122,10 @@ def main():
     bpy.ops.object.select_all(action="DESELECT")
     sconce.select_set(True)
     print("dims", sconce.dimensions, "verts", len(sconce.data.vertices))
+
+    for image in bpy.data.images:
+        if image.size[0] > TEXTURE_SIZE:
+            image.scale(TEXTURE_SIZE, TEXTURE_SIZE)
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(

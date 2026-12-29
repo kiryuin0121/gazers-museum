@@ -116,6 +116,8 @@ if (await exists(unfinished)) {
   await sharp(Buffer.from(Uint8Array.from(area.data, (v) => v * 255)), {
     raw: { width: base.width, height: base.height, channels: 1 },
   })
+    // なめらかなので、半分の大きさで足りる（GPU のメモリを 1/4 にする）
+    .resize(Math.round(base.width / 2), Math.round(base.height / 2))
     .webp({ quality: 90 })
     .toFile(path.join(out, "bare.webp"));
   const composed = composeHead(plain, head, area, rect);

@@ -96,8 +96,10 @@ export default function HungPicture({
   const dissolves = reveal !== null;
   // 下描きの絵を、仕上がりと同じ表面の材質で出せたか
   const [underShown, setUnderShown] = useState(false);
+  // 下描きの素材を読めなかった（仕上がるところは見せずに、出来た絵をそのまま出す）
+  const [underFailed, setUnderFailed] = useState(false);
   // 仕上がった絵が、下描きの下から出終わったか
-  const revealed = eyeReady && coveredId === eyePainting.id;
+  const revealed = eyeReady && (underFailed || coveredId === eyePainting.id);
   // 確認の撮影が、来館者の絵が出るまで待つための目印（tools/review/portrait_flow.py）
   useEffect(() => {
     if (dissolves)
@@ -182,8 +184,8 @@ export default function HungPicture({
             />
           </AfterReady>
         )}
-        {reveal && !revealed && (
-          <AfterReady>
+        {reveal && !revealed && !underFailed && (
+          <AfterReady onFail={() => setUnderFailed(true)}>
             <UnderPaintingSlot
               reveal={reveal}
               spot={spot}
@@ -200,6 +202,8 @@ export default function HungPicture({
           material={materials.canvas}
           receiveShadow={castShadow}
           visible={stillShown}
+          // 来館者の絵が下描きの素材より先に届いたら、下描きが出るまで手前で隠しておく
+          position={[0, 0, reveal ? 0.05 : 0]}
         >
           <planeGeometry args={[hanging.sizeCm.width, hanging.sizeCm.height]} />
         </mesh>
@@ -229,11 +233,17 @@ export default function HungPicture({
 
 // 展示室が出てから読む物（段階 8）。鑑賞中でない作品の彫刻の額縁（形の glb が 1 つ約 1.2MB）と、
 // 初めの位置から見えない絵の画像。歩いて着くまでに読み終わる。彫刻の額縁の質感の画像はモナリザの額縁と共通
-export function AfterReady({ children }: { children: ReactNode }) {
+export function AfterReady({
+  children,
+  onFail,
+}: {
+  children: ReactNode;
+  onFail?: () => void;
+}) {
   const ready = useExhibitStore((state) => state.ready);
   if (!ready) return null;
   return (
-    <LoadBoundary>
+    <LoadBoundary onFail={onFail}>
       <Suspense fallback={null}>{children}</Suspense>
     </LoadBoundary>
   );
@@ -426,6 +436,7 @@ function UnderPainting({
     }),
     [reveal.order, reveal.bare],
   );
+  const placeholder = useRef(dissolve.finished.value);
   const progress = useRef(0);
   useEffect(() => () => onShown(false), [onShown]);
   useEffect(() => {
@@ -457,7 +468,11 @@ function UnderPainting({
         // 読めないときの知らせは、目が動く絵の側から出る
         <LoadBoundary key={finished}>
           <Suspense fallback={null}>
-            <FinishedImage url={finished} node={dissolve.finished} />
+            <FinishedImage
+              url={finished}
+              node={dissolve.finished}
+              placeholder={placeholder.current}
+            />
           </Suspense>
         </LoadBoundary>
       )}
@@ -472,11 +487,23 @@ function UnderPainting({
 }
 
 // 仕上がった絵の画像を、下描きの材質に渡す（描く物は無い。Painting と同じ設定で読み、同じテクスチャを使う）
-function FinishedImage({ url, node }: { url: string; node: TextureNode }) {
+function FinishedImage({
+  url,
+  node,
+  placeholder,
+}: {
+  url: string;
+  node: TextureNode;
+  placeholder: Texture;
+}) {
   const map = useDecodedTexture(url, prepareColorTexture);
   useLayoutEffect(() => {
     node.value = map;
-  }, [map, node]);
+    // 途中で絵を外したら仮の画像に戻す（手放した画像を指したままだと、中身の無い同じ大きさのテクスチャが作り直される）
+    return () => {
+      node.value = placeholder;
+    };
+  }, [map, node, placeholder]);
   return null;
 }
 
@@ -535,6 +562,12 @@ function CompiledGroup({
   return <group ref={group}>{children}</group>;
 }
 
+// 読んだときに 1 回だけ設定する（目が動く絵と同じ画像を使う枠では、後から目が動く絵の設定に変わる）
+function prepareStillTexture(texture: Texture) {
+  texture.colorSpace = SRGBColorSpace;
+  texture.anisotropy = 4;
+}
+
 // 絵の画像を読み、材質のテクスチャを差し替える（描く物は無い）
 function ImageLoader({
   url,
@@ -545,10 +578,7 @@ function ImageLoader({
   node: { value: Texture };
   onLoad: (map: Texture) => void;
 }) {
-  const map = useDecodedTexture(url, (texture) => {
-    texture.colorSpace = SRGBColorSpace;
-    texture.anisotropy = 4;
-  });
+  const map = useDecodedTexture(url, prepareStillTexture);
   useEffect(() => {
     if (node.value !== map) onLoad(map);
   }, [map, node, onLoad]);

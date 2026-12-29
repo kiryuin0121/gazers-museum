@@ -8,6 +8,11 @@
   "headCrop": { "x": 160, "y": 40, "size": 1280 },
   "eyesAt": { "x": 0.406, "y": 0.224 },
   "prompt": {
+    "period": "1530s",
+    "master": "Holbein",
+    "neck": "the linen collar",
+    "paintedLike": "the glove and the collar",
+    "judgedBeside": "painted glove, collar and fur",
     "keep": "the white linen standing collar with its small tie, the brown fur collar, the dark gown and doublet, the gloved hand at the lower right, and the plain grey-green background",
     "hair": "Long hair hangs beside the face just as in the photographs, close along the cheeks and over the ears if it is so there; only below the jaw does it pass behind the linen collar and the fur, and it never lies over the collar, the fur, the gown or the glove. A long beard lies over the linen collar.",
     "light": "one window light from the upper left, so that the right side of the face in the picture is in soft shadow"

@@ -133,8 +133,11 @@ def reveal_order(rng, shape, costume):
     return soften(np.asarray(canvas).astype(np.float64), into)
 
 
-def save(array, file, **options):
-    Image.fromarray(np.round(np.clip(array, 0, 255)).astype(np.uint8)).save(file, method=6, **options)
+def save(array, file, shrink=1, **options):
+    image = Image.fromarray(np.round(np.clip(array, 0, 255)).astype(np.uint8))
+    if shrink > 1:
+        image = image.resize((image.width // shrink, image.height // shrink), Image.BOX)
+    image.save(file, method=6, **options)
     print(file, f"{Path(file).stat().st_size / 1024:.0f}KB")
 
 
@@ -162,7 +165,8 @@ def main(name: str) -> None:
     # 顔の中は凹凸だけにする。暗い線は、しわや抜け毛に見える
     lines = crack * np.clip((face_distance(*eye_distance(mask.shape, costume)) - 1.05) / 0.25, 0, 1)
     save(lines * 255, out / "cracks.webp", quality=90)
-    save(reveal_order(rng, mask.shape, costume), out / "reveal.webp", quality=92)
+    # なめらかなので、半分の大きさで足りる（GPU のメモリを 1/4 にする）
+    save(reveal_order(rng, mask.shape, costume), out / "reveal.webp", shrink=2, quality=92)
 
 
 main(sys.argv[1])

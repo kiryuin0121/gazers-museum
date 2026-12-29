@@ -27,6 +27,18 @@ export async function commission(options: {
   signal: AbortSignal;
 }): Promise<PortraitRecord> {
   const { studio, costume, photo, photoPoints, onStage, signal } = options;
+  // 組み立てに要る素材は、頼む前に読んでおく（絵を受け取った後に通信が切れても、費用と待ち時間を無駄にしない）
+  const files = costumeFiles(costume.id);
+  const load = async (url: string) => {
+    const file = await fetch(url, { signal });
+    if (!file.ok) throw new CommissionError("failed");
+    return file.blob();
+  };
+  const parts = await Promise.all([
+    load(files.base),
+    load(files.mask),
+    load(files.cracks),
+  ]);
   const form = new FormData();
   form.set("costume", costume.id);
   form.set("consent", "yes");
@@ -39,19 +51,12 @@ export async function commission(options: {
   const painted = await readPainted(response, onStage);
 
   onStage("framing");
-  const files = costumeFiles(costume.id);
-  const load = async (url: string) => {
-    const file = await fetch(url, { signal });
-    if (!file.ok) throw new CommissionError("failed");
-    return createImageBitmap(await file.blob());
-  };
-  const [base, mask, cracks, head] = await Promise.all([
-    load(files.base),
-    load(files.mask),
-    load(files.cracks),
-    createImageBitmap(painted),
-  ]);
+  const images = await Promise.all(
+    [...parts, painted].map((file) => createImageBitmap(file)),
+  );
+  if (signal.aborted) for (const image of images) image.close();
   signal.throwIfAborted();
+  const [base, mask, cracks, head] = images;
   const id = crypto.randomUUID();
   const built = await studio.build({
     id,

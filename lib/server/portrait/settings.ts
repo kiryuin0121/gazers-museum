@@ -1,4 +1,4 @@
-// 肖像画の制作の設定。環境変数で上書きできる（README の「肖像画の制作」）
+// 肖像画の制作の設定。環境変数で上書きできる（services/portrait/README.md の「設定」）
 export type PortraitSettings = {
   imageModel: string;
   imageQuality: string;

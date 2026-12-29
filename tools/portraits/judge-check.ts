@@ -20,6 +20,7 @@ const next = async (): Promise<void> => {
   const [photo, head] = pair.split(":");
   const { answer } = await checkPortrait(
     portraitSettings().judgeModel,
+    costume,
     [await png(photo)],
     original,
     await png(head),

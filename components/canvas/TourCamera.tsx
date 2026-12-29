@@ -36,7 +36,7 @@ export default function TourCamera({
   pinned: boolean;
 }) {
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
-  // 画面の比が変わると鑑賞距離が変わり、stops が作り直される。そのときも、今いる作品から続ける
+  // stops が作り直されても、今いる作品から続ける
   const at = useRef(initialStop);
   const walker = useMemo(() => createWalker(stops, at.current), [stops]);
   const stopId = useTourStore((state) => state.stopId);

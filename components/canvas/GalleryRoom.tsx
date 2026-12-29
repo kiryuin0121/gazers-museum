@@ -62,7 +62,7 @@ export default function GalleryRoom({
 }: {
   // モナリザの額縁の内側の縁（奥の敷居の先に見える、展示室の写しの絵に使う）
   monaLisaLip: FrameLip;
-  // 床の見た目（比較画像の撮影用に、URL の引数で変えられる）
+  // 床の見た目
   floorLook?: OakLook;
   variant: GalleryVariant;
   monaLisa: MonaLisaFrame;

@@ -337,10 +337,10 @@ export type YawInput = {
   };
 };
 
-// 進む向きを何周分ずらして追うか（右回り・左回り）を試し、一番楽な動きを選ぶ
 // 回り方（何周分ずらして回り、着くか）
 export type Winding = [number, number];
 
+// 進む向きを何周分ずらして追うか（右回り・左回り）を試し、一番楽な動きを選ぶ。
 // winding: 回り方が分かっているときに渡すと、それだけを計算する
 export function planYaw(
   input: YawInput,
@@ -412,7 +412,6 @@ function solveYaw(
   c[m - 1] = c[m - 2] = c[m - 3] = end;
   const free = m - 6;
   const BAND = 3;
-  // 1 つの項: 係数 a（c[at] から順に）との積和が target に近いほど小さい
   let cost = 0;
   if (free > 0) {
     let last = "";
@@ -420,6 +419,7 @@ function solveYaw(
       const A = new Float64Array(free * (BAND + 1));
       const b = new Float64Array(free);
       cost = 0;
+      // 1 つの項: 係数 a（c[at] から順に）との積和が target に近いほど小さい
       const add = (at: number, a: number[], target: number, w: number) => {
         let value = -target;
         for (let j = 0; j < a.length; j++) value += a[j] * c[at + j];

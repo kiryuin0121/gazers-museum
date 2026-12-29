@@ -2,7 +2,7 @@
 
 export type PortraitStage = "checking" | "painting" | "inspecting";
 
-// minor: 18 歳以上と確かめられない / photo: 写真が使えない / likeness: 似た絵にならなかった
+// minor: 明らかに子どもに見える / photo: 写真が使えない / likeness: 似た絵にならなかった
 // limit: 回数の上限 / closed: 受け付けていない / failed: 通信や制作の失敗
 export type PortraitFailure =
   | "minor"

@@ -39,6 +39,12 @@ export function videoSource(video: HTMLVideoElement): Source {
   return { image: video, width: video.videoWidth, height: video.videoHeight };
 }
 
+// 使い終えた canvas の画素を手放す。案内中は 1 秒に何枚も作り、iOS の Safari は canvas の合計の大きさに上限がある
+function discard(canvas: HTMLCanvasElement) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 // 1 枚を調べ、条件を満たしていれば、頭の周りだけを切り出した JPEG にする。
 // 描き直した JPEG なので、撮影の場所や日時などの情報は残らない
 export async function capture(
@@ -59,7 +65,10 @@ export async function capture(
     await createImageBitmap(frame),
     condition,
   );
-  if (issue || !points) return { issue: issue ?? "none", captured: null };
+  if (issue || !points) {
+    discard(frame);
+    return { issue: issue ?? "none", captured: null };
+  }
 
   const box = photoCrop(points, frame.width, frame.height);
   const k = Math.min(1, PHOTO_SIZE.height / box.height);
@@ -80,6 +89,7 @@ export async function capture(
     out.width,
     out.height,
   );
+  discard(frame);
   const photo = await new Promise<Blob>((resolve, reject) =>
     out.toBlob(
       (blob) =>
@@ -88,6 +98,7 @@ export async function capture(
       0.92,
     ),
   );
+  discard(out);
   return {
     issue: null,
     captured: {

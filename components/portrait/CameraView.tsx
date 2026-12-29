@@ -25,8 +25,8 @@ export default function CameraView({
   onFail,
 }: {
   onCapture: (captured: CapturedPhoto) => void;
-  // カメラを使えなかった
-  onFail: () => void;
+  // カメラか、顔の検出（prepared = false）を使えなかった
+  onFail: (prepared: boolean) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [issue, setIssue] = useState<PhotoIssue | "preparing" | null>(
@@ -40,6 +40,7 @@ export default function CameraView({
   useEffect(() => {
     let stream: MediaStream | null = null;
     let stopped = false;
+    let prepared = true;
     const run = async () => {
       const element = video.current;
       if (!element) return;
@@ -55,7 +56,10 @@ export default function CameraView({
       if (stopped) return;
       element.srcObject = stream;
       await element.play();
-      await studio.ready;
+      await studio.ready.catch((error) => {
+        prepared = false;
+        throw error;
+      });
       const started = performance.now();
       let since = 0;
       let good = 0;
@@ -85,7 +89,7 @@ export default function CameraView({
     };
     run()
       .catch(() => {
-        if (!stopped) callbacks.current.onFail();
+        if (!stopped) callbacks.current.onFail(prepared);
       })
       .finally(() => {
         // 途中で閉じたとき・撮り終えたときに、カメラを必ず止める

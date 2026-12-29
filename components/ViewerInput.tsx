@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 const MESSAGE_MS = 4000;
 
 import { registerVideo } from "@/lib/tracking/inputController";
-import { defaultAssumptions } from "@/lib/tracking/units";
+import { defaultAssumptions, isCoarsePointer } from "@/lib/tracking/units";
 import { useViewerStore } from "@/stores/viewer";
 
 // 見ている人の位置の入力。カメラ（顔のトラッキング）か、マウス（PC）で代用する。スマホのタッチでは、画面の正面にいるものとする。
@@ -80,7 +80,7 @@ export default function ViewerInput({ debug }: { debug: boolean }) {
         },
       });
     };
-    if (window.matchMedia("(pointer: coarse)").matches) {
+    if (isCoarsePointer()) {
       write(0, 0);
       return;
     }

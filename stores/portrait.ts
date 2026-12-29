@@ -44,9 +44,10 @@ type PortraitState = {
   stage: CommissionStage | null;
   failure: PortraitFailure | null;
   clearFailure: () => void;
-  // 端末に残っている絵の問題（unreadable: 開けない、undeleted: 消せなかった）
-  trouble: "unreadable" | "undeleted" | null;
-  // 掛けた絵の画像を読めなかった。下描きの絵に戻す
+  // 来館者の絵の問題（unreadable: 端末に残っている絵を開けない、unshown: 掛けるときに画像を読めなかった、
+  // unsaved: 端末に保存できなかった、undeleted: 消せなかった）
+  trouble: "unreadable" | "unshown" | "unsaved" | "undeleted" | null;
+  // 掛けた絵の画像か、表面の素材（通信で読む）を読めなかった。下描きの絵に戻す。端末の絵は消さない
   giveUp: () => void;
   // 撮影の画面を開いているか（開いている間は、展示室の操作を受けない）
   panelOpen: boolean;
@@ -87,7 +88,7 @@ export const usePortraitStore = create<PortraitState>((set, get) => {
   const hang = (record: PortraitRecord, fresh: boolean, saved = true) => {
     const before = get().hung;
     set({
-      trouble: null,
+      trouble: saved ? null : "unsaved",
       hung: {
         id: record.id,
         costumeId: record.costume.id,
@@ -108,7 +109,12 @@ export const usePortraitStore = create<PortraitState>((set, get) => {
     giveUp: () => {
       const before = get().hung;
       if (!before) return;
-      set({ hung: null, trouble: "unreadable" });
+      // 保存できていない絵は、読み込み直しても出ないので、描き直しを勧める
+      set(
+        before.saved
+          ? { hung: null, trouble: "unshown" }
+          : { hung: null, trouble: null, failure: "failed" },
+      );
       release(before);
     },
     panelOpen: false,

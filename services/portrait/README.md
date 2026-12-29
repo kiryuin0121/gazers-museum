@@ -37,11 +37,11 @@
    - `original.png`: 原画。頭部は、どの来館者の顔にも替えやすい正面寄りの向き
    - `mask.png`: 原画と同じ大きさ。白 = 来館者の頭と髪に替える範囲
    - `unfinished-head.png`: 頭部が下描きのままの切り出し（来館者の絵が出来るまで掛けておく絵）
-   - `costume.json`: 大きさ、頭部の切り出しの範囲、目の位置、残す物の説明（英語）。形は `lib/portrait/costume.ts`
+   - `costume.json`: 大きさ、頭部の切り出しの範囲、目の位置、原画の時代・画家・残す物などの説明（英語。描く指示と判定に入る）。形は `lib/portrait/costume.ts`
 2. `python tools/portraits/surface.py <id>`（ひび割れと、下描きに色が入る順番）
 3. `bun tools/portraits/build-costume.ts <id>`（表示用の画像と、仮装の一覧）
 
-選べる仮装が 2 つ以上になると、撮影の画面に選択欄が出ます。どの仮装も同じ枠に掛けるので、`physicalSizeCm` と `frame` は同じ値にします。
+選べる仮装が 2 つ以上になると、撮影の画面に選択欄が出ます。どの仮装も同じ枠に掛けるので、`physicalSizeCm` と `frame` は同じ値にします。近寄る位置は一覧の先頭の仮装の `eyesAt` で決まるので、目の高さもそろえます。
 
 ## 会員登録を足すとき
 
