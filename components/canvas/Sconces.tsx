@@ -1,6 +1,5 @@
 "use client";
 
-import { useGLTF } from "@react-three/drei";
 import { useMemo } from "react";
 import {
   abs,
@@ -19,12 +18,14 @@ import {
   MeshStandardNodeMaterial,
   type Object3D,
 } from "three/webgpu";
+import { releaseAfterUpload } from "@/lib/decodedTexture";
 import { ROOM, wallToWorld, wallYaw } from "@/lib/galleryRoom";
+import { useModel } from "@/lib/loadRetry";
 import { type PlacedSconce, SCONCE_LIGHT_COLOR } from "@/lib/sconces";
 
 // 壁付けの 2 灯のブラケット（Poly Haven Chandelier 01 の腕から組み立てたもの。tools/lighting/build_sconce.py）。
 // 布の笠が内側の電球で暖かく透けて光る。壁に広がる光の扇は、壁紙のシェーダーに焼き込む（lib/sconces.ts）
-const URL = "/models/sconce/sconce.glb";
+export const SCONCE_MODEL_URL = "/models/sconce/sconce.glb";
 // 笠の透けた光の明るさ
 // 批評役 2 体の合意: 笠は額縁の金のハイライトを超えない程度に控え、明るさに縦の階調をつける
 const SHADE_GLOW = 0.85;
@@ -32,7 +33,7 @@ const SHADE_GLOW = 0.85;
 const SHADE_HALF_HEIGHT_M = 0.058;
 
 export default function Sconces({ sconces }: { sconces: PlacedSconce[] }) {
-  const { scene } = useGLTF(URL);
+  const { scene } = useModel(SCONCE_MODEL_URL);
   const template = useMemo(() => {
     const root = scene.clone(true);
     root.traverse((o: Object3D) => {
@@ -45,6 +46,8 @@ export default function Sconces({ sconces }: { sconces: PlacedSconce[] }) {
         // どの部屋のブラケットも同じ材質を使う（NextRoom は、部屋だけの材質を選んで回す）
         m.userData.shared = true;
         const std = m as MeshStandardMaterial;
+        for (const map of [std.map, std.normalMap, std.roughnessMap, std.aoMap])
+          if (map) releaseAfterUpload(map);
         if (std.name === "shade") {
           // 布の笠: 内側の電球の光が布を透ける。布の織り（色の画像）をそのまま光の濃淡に使い、
           // 電球の高さで明るく、上下の縁（布の折り返し）で暗くなる
@@ -103,4 +106,4 @@ export default function Sconces({ sconces }: { sconces: PlacedSconce[] }) {
   );
 }
 
-useGLTF.preload(URL);
+useModel.preload(SCONCE_MODEL_URL);

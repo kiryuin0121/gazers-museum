@@ -1,6 +1,5 @@
 "use client";
 
-import { useGLTF } from "@react-three/drei";
 import { useEffect, useMemo } from "react";
 import { normalWorld } from "three/tsl";
 import {
@@ -13,6 +12,7 @@ import {
   SRGBColorSpace,
 } from "three/webgpu";
 import { useDecodedTexture } from "@/lib/decodedTexture";
+import { useModel } from "@/lib/loadRetry";
 import { GREEN_MAN, type RailFrameMeta } from "@/lib/railFrames";
 import {
   gildedMouldingNodes,
@@ -26,6 +26,12 @@ import {
   steadyRoughness,
 } from "@/shaders/virtualLight";
 
+export const RAIL_TEXTURE_FILES = [
+  GREEN_MAN.textures.color,
+  GREEN_MAN.textures.normal,
+  GREEN_MAN.textures.ao,
+];
+
 // 彫刻の 1 辺のスキャンから組み立てた額縁（tools/frames/build_rail_frame.py）。
 // 長さの単位は cm、絵の面が z = 0。彫刻の帯（材質 carved）と、内側・外側の縁（材質 moulding）は金箔。
 // 彫刻の帯の側面（材質 plain）は縁の下に隠れる
@@ -37,13 +43,9 @@ export default function RailFrame({
   meta: RailFrameMeta;
   spot?: SpotUniforms | null;
 }) {
-  const { scene } = useGLTF(meta.file);
+  const { scene } = useModel(meta.file);
   const [colorMap, normalMap, aoMap] = useDecodedTexture(
-    [
-      GREEN_MAN.textures.color,
-      GREEN_MAN.textures.normal,
-      GREEN_MAN.textures.ao,
-    ],
+    RAIL_TEXTURE_FILES,
     (textures) => {
       textures.forEach((texture, i) => {
         texture.flipY = false; // glTF の UV に合わせる

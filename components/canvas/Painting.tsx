@@ -15,7 +15,6 @@ import {
   type Mesh,
   NoColorSpace,
   type Node,
-  PMREMGenerator,
   SRGBColorSpace,
   type Texture,
   type TextureNode,
@@ -24,8 +23,8 @@ import {
   type WebGPURenderer,
 } from "three/webgpu";
 import { useDecodedTexture } from "@/lib/decodedTexture";
+import { environmentMap } from "@/lib/environmentMaps";
 import { createLidProfileTexture, maxLidDrop } from "@/lib/eyeLids";
-import { createVarnishEnvironmentScene } from "@/lib/galleryEnvironment";
 import { DEFAULT_TUNING, GazeEngine } from "@/lib/gaze/gazeEngine";
 import {
   craquelureNormalFile,
@@ -106,22 +105,7 @@ function usePaintingFinish(
   // 描画の最初から用意しておく（段階 8）。以前は描いた後に作って材質を作り直していたので、
   // 読み込み画面の裏の前倒しのコンパイル（ReadyProbe）が捨てられる材質に使われ、
   // 本物の材質（目元を含むいちばん重いシェーダー）が展示室を出した後にコンパイルされて止まっていた
-  const varnish = useMemo(() => {
-    const pmrem = new PMREMGenerator(gl);
-    const texture = pmrem.fromScene(
-      createVarnishEnvironmentScene(),
-      0.02,
-    ).texture;
-    return { pmrem, texture };
-  }, [gl]);
-  useEffect(
-    () => () => {
-      varnish.texture.dispose();
-      varnish.pmrem.dispose();
-    },
-    [varnish],
-  );
-  const varnishEnvironment: Texture | null = varnish.texture;
+  const varnishEnvironment = environmentMap(gl, "varnish");
 
   const finish = useMemo(
     () =>

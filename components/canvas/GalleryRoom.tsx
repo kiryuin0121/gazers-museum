@@ -6,13 +6,12 @@ import {
   Color,
   NoColorSpace,
   Object3D,
-  PMREMGenerator,
   RepeatWrapping,
   type SpotLight,
   type WebGPURenderer,
 } from "three/webgpu";
 import { useDecodedTexture } from "@/lib/decodedTexture";
-import { createGalleryEnvironmentScene } from "@/lib/galleryEnvironment";
+import { environmentMap } from "@/lib/environmentMaps";
 import { FLOOR_Y, ROOM, WALLS, type WallId } from "@/lib/galleryRoom";
 import type { GalleryVariant } from "@/lib/galleryVariants";
 import { ECHO_WALLS } from "@/lib/nextRoom";
@@ -43,6 +42,13 @@ import {
 } from "./RoomParts";
 import Sconces from "./Sconces";
 
+export const WALL_TEXTURE_FILES = [
+  "/textures/wallpaper/damask-tile.webp",
+  "/textures/wallpaper/damask-normal.webp",
+  "/textures/wallpaper/paper-normal.jpg",
+  "/textures/wallpaper/paper-roughness.jpg",
+];
+
 // 展示室（段階 5a）。小さめの長方形の部屋で、4 面の壁に絵が掛かる（lib/galleryRoom.ts）。
 // 長さの単位は cm、モナリザの絵の面の中心が原点。
 // 本物の光源は、目が動く作品のスポットライト（影を落とす）と、部屋全体に回り込む光だけ。
@@ -67,34 +73,20 @@ export default function GalleryRoom({
   const scene = useThree((state) => state.scene);
 
   // 映り込み用の環境: 暗い展示室（lib/galleryEnvironment.ts）。額縁の金やニスの光沢に効く
-  const { pmrem, environment } = useMemo(() => {
-    const pmrem = new PMREMGenerator(gl);
-    const environment = pmrem.fromScene(
-      createGalleryEnvironmentScene(),
-      0.02,
-    ).texture;
-    return { pmrem, environment };
-  }, [gl]);
+  const environment = environmentMap(gl, "gallery");
   useEffect(() => {
     scene.environment = environment;
     return () => {
       scene.environment = null;
-      environment.dispose();
-      pmrem.dispose();
     };
-  }, [scene, environment, pmrem]);
+  }, [scene, environment]);
   useEffect(() => {
     scene.environmentIntensity = variant.environment;
   }, [scene, variant.environment]);
 
   // 壁紙の素材。どれもデータとして扱う（色空間の変換をしない）
   const [tile, wallNormal, paperNormal, paperRoughness] = useDecodedTexture(
-    [
-      "/textures/wallpaper/damask-tile.webp",
-      "/textures/wallpaper/damask-normal.webp",
-      "/textures/wallpaper/paper-normal.jpg",
-      "/textures/wallpaper/paper-roughness.jpg",
-    ],
+    WALL_TEXTURE_FILES,
     (textures) => {
       for (const texture of textures) {
         texture.wrapS = RepeatWrapping;

@@ -68,7 +68,7 @@ export default function HungPicture({
 }: {
   // 下描きの絵から、目が動く絵へ仕上がっていく枠（来館者の肖像）
   reveal?: Reveal | null;
-  // 絵の画像を読めなかったときに呼ぶ。渡さなければ、エラーはそのまま上へ伝わる
+  // 目が動く絵を読めなかったときに呼ぶ（来館者に知らせる）
   onBroken?: () => void;
   // 目が動く絵（段階 9）。展示室が出てから目元の層を読み、届くまでは止まった画像を見せる
   eyePainting?: PaintingData | null;
@@ -170,17 +170,17 @@ export default function HungPicture({
           <RailFrame meta={rail} spot={spot} />
         </AfterReady>
         {eyePainting && (
-          <BrokenPainting key={eyePainting.id} onBroken={onBroken}>
-            <AfterReady>
-              <EyePaintingSlot
-                painting={eyePainting}
-                spot={spot}
-                frameLip={frameLip as NonNullable<typeof frameLip>}
-                stopId={hanging.id}
-                onShown={() => setShownId(eyePainting.id)}
-              />
-            </AfterReady>
-          </BrokenPainting>
+          // 絵が替わったら、前の絵の失敗を引き継がない
+          <AfterReady key={eyePainting.id}>
+            <EyePaintingSlot
+              painting={eyePainting}
+              spot={spot}
+              frameLip={frameLip as NonNullable<typeof frameLip>}
+              stopId={hanging.id}
+              onShown={() => setShownId(eyePainting.id)}
+              onBroken={onBroken}
+            />
+          </AfterReady>
         )}
         {reveal && !revealed && (
           <AfterReady>
@@ -227,33 +227,38 @@ export default function HungPicture({
   );
 }
 
-const ignore = () => {};
-
-// 絵の画像を読めなくても、展示室ごと止まらないように受け止める
-class BrokenPainting extends Component<{
-  children: ReactNode;
-  onBroken?: () => void;
-}> {
-  state = { error: null as Error | null };
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-  componentDidCatch() {
-    this.props.onBroken?.();
-  }
-  render() {
-    if (!this.state.error) return this.props.children;
-    if (!this.props.onBroken) throw this.state.error;
-    return null;
-  }
-}
-
 // 展示室が出てから読む物（段階 8）。鑑賞中でない作品の彫刻の額縁（形の glb が 1 つ約 1.2MB）と、
 // 初めの位置から見えない絵の画像。歩いて着くまでに読み終わる。彫刻の額縁の質感の画像はモナリザの額縁と共通
 export function AfterReady({ children }: { children: ReactNode }) {
   const ready = useExhibitStore((state) => state.ready);
   if (!ready) return null;
-  return <Suspense fallback={null}>{children}</Suspense>;
+  return (
+    <LoadBoundary>
+      <Suspense fallback={null}>{children}</Suspense>
+    </LoadBoundary>
+  );
+}
+
+// 後から読む素材が（やり直しても）読めなかったとき、その物だけを出さずに鑑賞を続ける（2026-12-29）。
+// ここで受けないと、絵 1 枚の失敗で画面の全体がエラーの表示に変わる
+class LoadBoundary extends Component<
+  { children: ReactNode; onFail?: () => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error("後から読む素材を出せませんでした", error);
+    this.props.onFail?.();
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
 }
 
 // 鑑賞を始める作品（モナリザ。Scene が置く）の絵（2026-12-11）。展示室はまず目の動かない同じ見た目の絵で出し、
@@ -330,9 +335,17 @@ export function EyePaintingSlot(props: EyePaintingSlotProps) {
   );
   if (waiting) return null;
   return (
-    <Suspense fallback={null}>
-      <EyePaintingLoader {...props} />
-    </Suspense>
+    // 失敗したら止まった画像のまま、次の作品の読み込みへ進む
+    <LoadBoundary
+      onFail={() => {
+        useExhibitStore.getState().markEyesShown(props.painting.id);
+        props.onBroken?.();
+      }}
+    >
+      <Suspense fallback={null}>
+        <EyePaintingLoader {...props} />
+      </Suspense>
+    </LoadBoundary>
   );
 }
 
@@ -342,6 +355,7 @@ type EyePaintingSlotProps = {
   frameLip: { sightCm: { width: number; height: number }; heightCm: number };
   stopId: string;
   onShown: () => void;
+  onBroken?: () => void;
 };
 
 function EyePaintingLoader({
@@ -371,7 +385,10 @@ function EyePaintingLoader({
   );
 }
 
-type UnderPaintingProps = Omit<EyePaintingSlotProps, "painting" | "onShown"> & {
+type UnderPaintingProps = Omit<
+  EyePaintingSlotProps,
+  "painting" | "onShown" | "onBroken"
+> & {
   reveal: Reveal;
   start: boolean;
   // 仕上がった絵の画像（下塗りの明暗に使う）
@@ -438,11 +455,11 @@ function UnderPainting({
     <CompiledGroup onShown={() => onShown(true)}>
       {finished && (
         // 読めないときの知らせは、目が動く絵の側から出る
-        <BrokenPainting key={finished} onBroken={ignore}>
+        <LoadBoundary key={finished}>
           <Suspense fallback={null}>
             <FinishedImage url={finished} node={dissolve.finished} />
           </Suspense>
-        </BrokenPainting>
+        </LoadBoundary>
       )}
       <StillPainting
         painting={reveal.painting}
