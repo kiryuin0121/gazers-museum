@@ -17,8 +17,9 @@ export default function Credits() {
       </a>{" "}
       by MattMakesSwords - Scans (CC BY 4.0、改変あり)
       <br />
-      音楽: ムソルグスキー「展覧会の絵」より プロムナード（演奏:
-      Musopen、パブリックドメイン）
+      音楽: ムソルグスキー、ヘンデル、バッハ、チャイコフスキーの 7 曲（録音:
+      Skidmore College Orchestra、United States Marine Chamber Orchestra、United
+      States Air Force Band、チェコ・ナショナル交響楽団、パブリックドメイン）
     </p>
   );
 }

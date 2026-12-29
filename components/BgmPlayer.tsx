@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import bgm from "@/data/bgm.json";
 import { setFootstepsEnabled } from "@/lib/footsteps";
 import { useExhibitStore } from "@/stores/exhibit";
 
-// BGM: ムソルグスキー「展覧会の絵」最初のプロムナード（Musopen のピアノ録音、パブリックドメイン。docs/credits.md）
-const BGM_URL = "/audio/promenade.mp3";
-const VOLUME = 0.35;
+// BGM: ムソルグスキーのプロムナードから始まる 7 曲を重ねてつないだ 1 本の音声（tools/audio/build_bgm.py、docs/credits.md）。
+// 最後まで鳴ったら頭へは戻らず、曲中の休み（bgm.loopStart 秒）へ折り返す
+const BGM_URL = "/audio/bgm-loop.mp3";
+const VOLUME = 0.9;
 const FADE_IN_S = 3;
 // 音を消したかどうかを、次に来たときも覚えておく（使えない環境では毎回鳴らす）
 const MUTED_KEY = "gazers-museum:bgm-muted";
@@ -43,20 +45,29 @@ export default function BgmPlayer({ hideButton }: { hideButton: boolean }) {
     if (!entered || !audio || muted) return;
     audio.volume = 0;
     let frame = 0;
-    const start = performance.now();
+    let cancelled = false;
+    // 読み込みに時間がかかっても音量を上げる時間が残るよう、鳴り始めてから数える
+    let start = 0;
     const fade = (now: number) => {
-      const t = Math.min((now - start) / 1000 / FADE_IN_S, 1);
+      const t = Math.min(Math.max((now - start) / 1000 / FADE_IN_S, 0), 1);
       audio.volume = VOLUME * t;
       if (t < 1) frame = requestAnimationFrame(fade);
     };
     audio
       .play()
       .then(() => {
+        if (cancelled) return;
         setPlaying(true);
+        start = performance.now();
         frame = requestAnimationFrame(fade);
       })
-      .catch(() => setPlaying(false));
-    return () => cancelAnimationFrame(frame);
+      .catch(() => {
+        if (!cancelled) setPlaying(false);
+      });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
   }, [entered, muted]);
 
   // 足音も同じボタンで消す
@@ -64,6 +75,13 @@ export default function BgmPlayer({ hideButton }: { hideButton: boolean }) {
     setFootstepsEnabled(entered && !muted);
     return () => setFootstepsEnabled(false);
   }, [entered, muted]);
+
+  const handleEnded = () => {
+    const audio = audioRef.current;
+    if (!audio || muted) return;
+    audio.currentTime = bgm.loopStart;
+    audio.play().catch(() => setPlaying(false));
+  };
 
   const toggle = () => {
     const audio = audioRef.current;
@@ -80,7 +98,13 @@ export default function BgmPlayer({ hideButton }: { hideButton: boolean }) {
   return (
     <>
       {/* biome-ignore lint/a11y/useMediaCaption: 歌詞の無い器楽曲の BGM */}
-      <audio ref={audioRef} src={BGM_URL} loop preload="none" />
+      <audio
+        ref={audioRef}
+        src={BGM_URL}
+        preload="none"
+        onEnded={handleEnded}
+        onError={() => setPlaying(false)}
+      />
       {entered && !hideButton && (
         <button
           type="button"
