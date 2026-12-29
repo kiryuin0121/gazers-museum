@@ -38,7 +38,7 @@ When loading finishes, you are standing in front of the Mona Lisa. Choose the ca
 - Step forward or back: mouse wheel or pinch
 - Sound (music and footsteps) and input mode: bottom left of the screen
 
-When you arrive at a work, the view pauses on it for a moment, then walks you closer one step at a time. To reach the next work you walk along the wall, and the next painting starts following you with its eyes while you are still on the way. Keep going along the walls and you come back around to the first work.
+When you arrive at a work, the view pauses on it for a moment, then walks you closer one step at a time. To reach the next work you walk across the room, glancing at another painting on the way, and the next work starts following you with its eyes while you are still on the way. Keep going along the walls and you come back around to the first work.
 
 ## <img src="./docs/icons/palette.svg" width="24" height="24" alt="" /> How the visuals work
 
@@ -80,7 +80,7 @@ These layers are generated from the paintings in Python (`tools/paintings/eye_la
 
 The main gallery is about 10 m × 7 m, based on the dimensions and hanging of real museums. The three moving-eye works have wide space on either side, like the Mona Lisa at the Louvre. The wallpaper, backing panels and baseboards are all in blues, leaving the gold frames as the only accent. The room is kept dim, spotlights light the paintings, and everything except the current work is blurred with depth of field.
 
-Stepping over the threshold leads to a neighbouring room, about 7 m × 9 m, hung with two portraits of women and Dutch landscapes. The threshold at its far end leads back to the entrance of the first gallery. There is no corridor joining the two rooms into a ring: as you set off, the neighbouring room (together with the viewer, if inside it) is rotated 180° so that the threshold on the right side for your destination meets the entrance. This only happens while no threshold is on screen, so the switch cannot be seen.
+Stepping over the threshold leads to a neighbouring room, about 7 m × 9 m, hung with the frame for visitor portraits, figure paintings and Dutch landscapes. The threshold at its far end leads back to the entrance of the first gallery. There is no corridor joining the two rooms into a ring: as you set off, the neighbouring room (together with the viewer, if inside it) is rotated 180° so that the threshold on the right side for your destination meets the entrance. This only happens while no threshold is on screen, so the switch cannot be seen.
 
 The frame is built from a 3D scan of one side of a real frame, copied four times and assembled in Blender, with the original frame's corner ornaments laid over the corners. To fit each painting's size, the corners are left unchanged and the stretching mostly goes into the carved leaf sections between them. The surface detail of the original 1-million-vertex scan is baked into normal and AO textures.
 
@@ -90,7 +90,9 @@ The wallpaper pattern takes only the shapes from an 1880 wallpaper (Cooper Hewit
 
 A camera sliding at constant speed looks artificial, so the movement is modeled on a person walking. Between works it accelerates and slows down. The speed (±5%) and the direction of the first step (±4°) vary a little each time.
 
-When you set off, the path and the head direction are planned as one continuous movement up to arrival. The path is a single smooth curve through the middle of the threshold. The head direction is solved to minimize the sum of abrupt changes, sideways walking and looking away from the destination. Blending the gaze target and the walking direction separately on every frame used to cause a brief wobble to the left in the middle of a right turn. If you change your destination on the way, the current motion fades out while the new path takes over. [`tools/tour/check.sh`](tools/tour/check.sh) checks every pair of works without a screen.
+Heading straight for the next work did not look like someone browsing a gallery. Now you turn away from the painting you were viewing, drift toward one that catches your eye on the way, slow down to look at it for a moment, and then move on. Which painting that is depends on its distance and size, how far it is off the path and whether you have just seen it, and it changes from walk to walk ([`lib/tour/stroll.ts`](lib/tour/stroll.ts)). Press again while walking and you go there without a detour.
+
+When you set off, the path and the head direction are planned as one continuous movement up to arrival. The path is a single smooth curve past the painting you stop to look at and through the middle of the threshold. The head direction is solved to minimize the sum of abrupt changes, sideways walking and looking away from the destination. Blending the gaze target and the walking direction separately on every frame used to cause a brief wobble to the left in the middle of a right turn. If you change your destination on the way, the current motion fades out while the new path takes over. [`tools/tour/check.sh`](tools/tour/check.sh) checks every pair of works without a screen.
 
 When stepping up to a work, you start gently, reach top speed early and spend more than half of the time slowing to a stop. The head bob and sway follow your speed and fade out as you stop. The head keeps looking at the center of the painting, so the sway barely shows on screen. After stepping in, you look up only about 3°, and the painting stays centered on screen.
 

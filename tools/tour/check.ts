@@ -17,14 +17,20 @@ import { wrapAngle } from "@/lib/tour/motion";
 import { FPS, type Frame, type Move, makeStops, trace } from "./trace";
 
 const DEG = 180 / Math.PI;
+// まっすぐ向かう歩きの、頭の回る向きの入れ替わりの上限
+const DIRECT_TURNS = 1;
 const ASPECTS = [0.46, 1.33, 1.78, 2.4];
 const LIMIT = {
-  // 頭の回る向きの入れ替わり（右 → 左で 1 回）。途中で行き先を変えないとき
-  turns: 1,
+  // 頭の回る向きの入れ替わり（右 → 左で 1 回）。途中の絵を見て、行く先へ向き直る分だけある
+  turns: 3,
+  // 始めの向きから回ってよい角度（度）。一回転しない
+  spin: 295,
+  // 着くまでの時間（秒）
+  seconds: 20,
   // 道筋の曲がる向きの入れ替わり
-  bends: 1,
-  // 普段の速さで、進む向きから外れてよい角度（度）
-  strafe: 62,
+  bends: 3,
+  // 普段の速さで、進む向きから外れてよい角度（度）。途中の絵を見ていないとき
+  strafe: 80,
   rate: 85,
   // 途中で行き先を変えたとき
   rateChanged: 110,
@@ -37,20 +43,26 @@ const LIMIT = {
   yawAccel: 330,
   yawAccelChanged: 450,
   // 残り 200cm からの、行く先の絵の、見ている向きからのずれ（度）
-  aside: 33,
+  aside: 40,
   // 曲がるときの横向きの加速（cm/s²）
-  lateral: 90,
+  lateral: 115,
 };
 
-// 向きの入れ替わりの回数（floor より小さい動きは数えない）
-function reversals(values: number[], floor: number): number {
+// 向きの入れ替わりの回数。rates は 1 フレームごとの回る速さ（度/s）で、swing（度）より小さい振れは数えない
+function reversals(rates: number[], swing: number): number {
   let count = -1;
   let side = 0;
-  for (const value of values)
-    if (Math.abs(value) > floor && Math.sign(value) !== side) {
-      side = Math.sign(value);
+  let angle = 0;
+  // 今の側へ一番進んだ所
+  let far = 0;
+  for (const rate of rates) {
+    angle += rate / FPS;
+    if (side === 0 ? Math.abs(angle) > swing : (far - angle) * side > swing) {
+      side = side === 0 ? Math.sign(angle) : -side;
+      far = angle;
       count++;
-    }
+    } else if (side !== 0) far = side * Math.max(side * far, side * angle);
+  }
   return Math.max(0, count);
 }
 
@@ -61,14 +73,20 @@ export function inspect(
   aspect: number,
   // 途中で行き先を変えていない（ふらつきと蛇行は、このときだけ数える）
   single: boolean,
+  // 用があって、まっすぐ向かう歩きか
+  direct = false,
 ): Report {
   const stops = makeStops(aspect);
   const halfFov = Math.atan(Math.tan(27.5 / DEG) * aspect) * DEG;
   const problems: string[] = [];
   const rates: number[] = [];
   const curvature: number[] = [];
+  // 最後に途中の絵を見ていた時刻
+  let looked = -9;
   const n = {
     turns: 0,
+    spin: 0,
+    seconds: frames[frames.length - 1].t,
     bends: 0,
     strafe: 0,
     rate: 0,
@@ -102,6 +120,8 @@ export function inspect(
       }
       continue;
     }
+    if (b.looking) looked = b.t;
+    n.spin = Math.max(n.spin, Math.abs(b.yaw - frames[0].yaw) * DEG);
     const rate = wrapAngle(b.bodyYaw - a.bodyYaw) * FPS * DEG;
     if (rates.length > 0)
       n.yawAccel = Math.max(
@@ -120,7 +140,7 @@ export function inspect(
       );
     if (b.speed > 15) {
       const heading = Math.atan2(b.vx, b.vz);
-      if (b.speed > 65)
+      if (b.speed > 65 && b.t - looked > 1)
         n.strafe = Math.max(
           n.strafe,
           Math.abs(wrapAngle(heading - b.bodyYaw)) * DEG,
@@ -139,7 +159,7 @@ export function inspect(
         gx + Math.sin(goal.frame.yaw) * goal.viewingDistance - b.x,
         gz + Math.cos(goal.frame.yaw) * goal.viewingDistance - b.z,
       );
-      if (left < 200)
+      if (left < 200 && b.t - looked > 1.8)
         n.aside = Math.max(
           n.aside,
           Math.abs(wrapAngle(Math.atan2(gx - b.x, gz - b.z) - b.yaw)) * DEG,
@@ -150,12 +170,20 @@ export function inspect(
     const inside = z > NEXT_ROOM_START_Z;
     const thickness = WALL_THICKNESS_CM / 2;
     if (Math.abs(z - NEAR_SILL_Z) < thickness + 20)
-      n.jamb = Math.min(n.jamb, DOORWAY.width / 2 - Math.abs(x));
+      n.jamb = Math.min(
+        n.jamb,
+        Math.hypot(
+          DOORWAY.width / 2 - Math.abs(x),
+          Math.max(0, Math.abs(z - NEAR_SILL_Z) - thickness),
+        ),
+      );
     else {
       const width = inside ? NEXT_ROOM.width : ROOM.width;
-      const back = inside
-        ? NEXT_ROOM_START_Z + NEXT_ROOM.depth - z
-        : z - BACK_WALL_Z;
+      // 隣の部屋の奥の壁には、敷居の開口がある。開口の前では、柱の角までを測る
+      const far = NEXT_ROOM_START_Z + NEXT_ROOM.depth - z;
+      const back = !inside
+        ? z - BACK_WALL_Z
+        : Math.hypot(Math.max(0, DOORWAY.width / 2 - Math.abs(x)), far);
       n.wall = Math.min(n.wall, width / 2 - Math.abs(x), back);
       if (Math.abs(x) > DOORWAY.width / 2)
         n.wall = Math.min(n.wall, Math.abs(z - NEAR_SILL_Z) - thickness);
@@ -177,11 +205,13 @@ export function inspect(
     problems.push(
       `着いた所がずれている（${gap.toFixed(2)} cm、${off.toFixed(2)} 度）`,
     );
-  n.turns = reversals(rates, 2);
-  n.bends = reversals(curvature, 4);
+  n.turns = reversals(rates, 8);
+  n.bends = reversals(curvature, 12);
   const over = (
     key:
       | "strafe"
+      | "spin"
+      | "seconds"
       | "rate"
       | "speed"
       | "accel"
@@ -196,6 +226,12 @@ export function inspect(
   over("accel");
   if (single) {
     over("strafe");
+    over("spin");
+    over("seconds");
+    // 迷いなく一直線に向かう歩きになっていないか
+    if (looked < 0 && !direct) problems.push("途中で何にも目を向けない");
+    if (direct && n.turns > DIRECT_TURNS)
+      problems.push(`まっすぐ向かう頭がふらつく（反転 ${n.turns} 回）`);
     over("aside");
     over("lateral");
     over("rate");
@@ -232,7 +268,12 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("tour/check.ts")) {
   ) => {
     count++;
     const frames = trace(options);
-    const { problems, numbers } = inspect(frames, options.aspect, single);
+    const { problems, numbers } = inspect(
+      frames,
+      options.aspect,
+      single,
+      options.moves.some((m) => m.direct),
+    );
     if (frames.length >= 60 * FPS) problems.push("着かない");
     for (const [key, value] of Object.entries(numbers)) {
       if (!single && (key === "turns" || key === "bends" || key === "strafe"))
@@ -276,6 +317,20 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("tour/check.ts")) {
               `${ids[from]} → ${ids[to]} 比 ${aspect} 始め ${i} 種 ${seed}`,
               `${ids[from]} → ${ids[to]}`,
               { aspect, from, moves: [{ at: 0, to }], seed, ...start },
+              true,
+            );
+          // 「あなたの肖像を描く」のように、用があって向かうとき
+          for (let seed = 1; seed <= 2; seed++)
+            run(
+              `${ids[from]} → ${ids[to]}（まっすぐ） 比 ${aspect} 始め ${i} 種 ${seed}`,
+              `${ids[from]} → ${ids[to]}（まっすぐ）`,
+              {
+                aspect,
+                from,
+                moves: [{ at: 0, to, direct: true }],
+                seed,
+                ...start,
+              },
               true,
             );
         });

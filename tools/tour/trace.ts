@@ -12,23 +12,26 @@ import {
 import { findRailFrame } from "@/lib/railFrames";
 import { placeHangings } from "@/lib/roomLayout";
 import { wrapAngle } from "@/lib/tour/motion";
-import { type TourStop, tourStops } from "@/lib/tour/stops";
+import { type TourStop, tourSights, tourStops } from "@/lib/tour/stops";
 import { createWalker } from "@/lib/tour/walker";
 
-export function makeStops(aspect: number): TourStop[] {
+const placed = (() => {
   const variant = findGalleryVariant(null);
   const mona = findRailFrame("mona-lisa");
   if (!mona) throw new Error("モナリザの額縁がありません");
-  return tourStops(
-    [
-      ...placeHangings(variant, mona),
-      ...placeHangings(variant, mona, {
-        hangings: NEXT_ROOM_HANGINGS,
-        walls: NEXT_ROOM_WALLS,
-      }),
-    ],
-    aspect,
-  );
+  return [
+    ...placeHangings(variant, mona),
+    ...placeHangings(variant, mona, {
+      hangings: NEXT_ROOM_HANGINGS,
+      walls: NEXT_ROOM_WALLS,
+    }),
+  ];
+})();
+
+export const makeSights = () => tourSights(placed);
+
+export function makeStops(aspect: number): TourStop[] {
+  return tourStops(placed, aspect);
 }
 
 // 決まった乱数（同じ種なら同じ歩き）
@@ -59,12 +62,14 @@ export type Frame = {
   vz: number;
   speed: number;
   goal: number;
+  // 途中で見ている絵
+  looking: string | null;
   turned: boolean;
   // 隣の部屋が回ったフレーム
   flipped: boolean;
 };
 
-export type Move = { at: number; step?: 1 | -1; to?: number };
+export type Move = { at: number; step?: 1 | -1; to?: number; direct?: boolean };
 
 export const FPS = 60;
 
@@ -83,7 +88,7 @@ export function trace(options: {
   const { aspect, from, moves, seed } = options;
   const stops = makeStops(aspect);
   const rand = seeded(seed);
-  const walker = createWalker(stops, from, rand);
+  const walker = createWalker(stops, from, rand, makeSights());
   const stop = stops[from];
   const { center, yaw } = stop.frame;
   const d = options.distance ?? stop.closeDistance;
@@ -118,7 +123,7 @@ export function trace(options: {
     const t = i / FPS;
     while (next < moves.length && t >= moves[next].at) {
       const move = moves[next++];
-      if (move.to !== undefined) walker.goTo(move.to, pose);
+      if (move.to !== undefined) walker.goTo(move.to, pose, move.direct);
       else walker.request(move.step ?? 1, pose);
     }
     const out = walker.step(i === 0 ? 0 : 1 / FPS);
@@ -144,6 +149,7 @@ export function trace(options: {
       vz: walker.state.v.z,
       speed: Math.hypot(walker.state.v.x, walker.state.v.z),
       goal: walker.state.goal,
+      looking: walker.state.looking,
       turned,
       flipped,
     });

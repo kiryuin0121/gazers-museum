@@ -28,7 +28,7 @@ import { findRailFrame, railTextures } from "@/lib/railFrames";
 import { type MonaLisaFrame, placeHangings } from "@/lib/roomLayout";
 import { tourRuntime } from "@/lib/tour/runtime";
 import { stopSpotUniforms } from "@/lib/tour/stopLights";
-import { tourStops } from "@/lib/tour/stops";
+import { tourSights, tourStops } from "@/lib/tour/stops";
 import { trackerStats } from "@/lib/tracking/faceTracker";
 import { useDebugStore } from "@/stores/debug";
 import { useViewerStore } from "@/stores/viewer";
@@ -203,6 +203,7 @@ export default function Scene() {
     () => tourStops(placed, window.innerWidth / window.innerHeight),
     [placed],
   );
+  const sights = useMemo(() => tourSights(placed), [placed]);
   // モナリザの絵と額縁の、材質の中で計算するスポットライト（本物の灯が照らしていない分）
   const monaLisaSpot = useMemo(() => {
     const mona = stops.find((s) => s.id === "mona-lisa");
@@ -318,6 +319,7 @@ export default function Scene() {
         <color attach="background" args={[CEILING_COLOR]} />
         {standing ? (
           <TourCamera
+            sights={sights}
             stops={stops}
             initialStop={initialStop}
             distanceCm={params.dist}

@@ -38,9 +38,14 @@ const TURN_OUT = 22 * rad;
 // 敷居をくぐる道筋では、途中でも向きが変わるので、両端の曲げを弱める割合
 const VIA_SHARE = 0.45;
 const CURVE_SAMPLES = 160;
+// 絵を見たまま下がって出るとき、下がる向きへ寄せる割合と上限
+const BACK_SHARE = 0.75;
+const BACK_MAX = 78 * rad;
 
 export type Curve = {
   length: number;
+  // 通る点（両端を含む）までの距離
+  knots: number[];
   // 出たところからの距離 d の点と、進む向き
   at(d: number): Point & { heading: number };
 };
@@ -53,19 +58,22 @@ function spline(points: Point[], h0: number, h1: number): Curve {
     .map((p, i) =>
       Math.max(1e-3, Math.hypot(p.x - points[i].x, p.z - points[i].z)),
     );
-  // 各点での傾き（真ん中の点は 1 つだけなので、曲率が続く条件をそのまま解く）
+  // 各点での傾き（どの点でも曲率が続く条件を、上から順に消して解く）
   const slope: Point[] = points.map(() => ({ x: 0, z: 0 }));
   slope[0] = { x: Math.sin(h0), z: Math.cos(h0) };
   slope[n] = { x: Math.sin(h1), z: Math.cos(h1) };
-  if (n === 2) {
-    const [a, b] = spans;
-    for (const k of ["x", "z"] as const)
-      slope[1][k] =
-        ((3 * (points[1][k] - points[0][k]) * b) / a +
-          (3 * (points[2][k] - points[1][k]) * a) / b -
-          b * slope[0][k] -
-          a * slope[2][k]) /
-        (2 * (a + b));
+  for (const k of ["x", "z"] as const) {
+    const share = [0];
+    for (let i = 1; i < n; i++) {
+      const [a, b] = [spans[i - 1], spans[i]];
+      const right =
+        (3 * (points[i][k] - points[i - 1][k]) * b) / a +
+        (3 * (points[i + 1][k] - points[i][k]) * a) / b;
+      const pivot = 2 * (a + b) - b * share[i - 1];
+      share.push(a / pivot);
+      slope[i][k] = (right - b * slope[i - 1][k]) / pivot;
+    }
+    for (let i = n - 1; i > 0; i--) slope[i][k] -= share[i] * slope[i + 1][k];
   }
   const point = (i: number, u: number): Point => {
     const h = spans[i];
@@ -104,6 +112,7 @@ function spline(points: Point[], h0: number, h1: number): Curve {
   const length = lengths[total];
   return {
     length,
+    knots: points.map((_, i) => lengths[i * CURVE_SAMPLES]),
     at: (d) => {
       const q = Math.min(Math.max(d, 0), length);
       let lo = 0;
@@ -128,14 +137,16 @@ export function buildCurve(options: {
   leave: number;
   to: Point;
   toFacing: number;
-  // 間で通る点（敷居の真ん中など）
-  via: Point | null;
+  // 間で通る点（敷居の真ん中、寄り道する所）
+  vias: Point[];
+  // 絵の前に立っていた所から、絵を見たまま下がって出る
+  backAway: boolean;
   // ほぼ真後ろへ向かうときに体を回す側（向きの角度が増える側が 1）
   turnSide: number;
   jitter: number;
 }): Curve & { eitherSide: boolean } {
-  const { from, yaw, leave, to, toFacing, via, turnSide, jitter } = options;
-  const points = via ? [from, via, to] : [from, to];
+  const { from, yaw, leave, to, toFacing, vias, turnSide, jitter } = options;
+  const points = [from, ...vias, to];
   const chord = (a: Point, b: Point) => headingOf(b.x - a.x, b.z - a.z);
   const first = chord(points[0], points[1]);
   const last = chord(points[points.length - 2], points[points.length - 1]);
@@ -144,14 +155,18 @@ export function buildCurve(options: {
       TILT_MAX,
       Math.max(-TILT_MAX, wrapAngle(toward - base) * TILT_SHARE),
     );
-  const share = via ? VIA_SHARE : 1;
+  const share = vias.length > 0 ? VIA_SHARE : 1;
   const turn = wrapAngle(first - yaw);
   const eitherSide = Math.abs(turn) > EITHER_SIDE;
   const side = eitherSide ? turnSide : Math.sign(turn);
   const behind = smoothstep(...BEHIND, Math.abs(turn));
+  const back = wrapAngle(leave - first) * BACK_SHARE;
   const h0 =
     first +
-    share * (tilt(leave, first) * (1 - behind) - side * TURN_OUT * behind) +
+    (options.backAway
+      ? Math.min(BACK_MAX, Math.max(-BACK_MAX, back))
+      : share *
+        (tilt(leave, first) * (1 - behind) - side * TURN_OUT * behind)) +
     jitter;
   const h1 = last + share * tilt(toFacing, last);
   return { ...spline(points, h0, h1), eitherSide };
@@ -227,7 +242,20 @@ const BEND_SLOWEST = 0.6;
 // 曲がりの前後の、この距離（cm）にわたって、なめらかに速さを変える
 const BEND_SPREAD_CM = 90;
 
-export function easeBends(pace: Pace, curve: Curve): Pace {
+// どれだけゆるめても、この割合より遅くはしない（足が止まりきらず、体重を移しながら見る）
+const SLOWEST = 0.14;
+
+// 寄り道する歩きの出だし（cm）は、下がりながら向きを変えるので、曲がりで速さを落とさない
+const FREE_START_CM = 40;
+
+// 足をゆるめる所: 出たところからの距離、その前後の幅（cm）、速さの割合
+export type Easing = { at: number; reach: number; speed: number };
+
+export function easeBends(
+  pace: Pace,
+  curve: Curve,
+  easings: Easing[] = [],
+): Pace {
   const STEP_CM = 10;
   const n = Math.max(2, Math.ceil(curve.length / STEP_CM));
   const want: number[] = [];
@@ -240,6 +268,8 @@ export function easeBends(pace: Pace, curve: Curve): Pace {
       Math.max(BEND_SLOWEST, Math.min(1, 1 / Math.sqrt(bend * BEND_RADIUS_CM))),
     );
   }
+  if (easings.length > 0)
+    want.fill(1, 0, Math.ceil(FREE_START_CM / (curve.length / n)));
   const reach = Math.ceil(BEND_SPREAD_CM / (curve.length / n));
   const slow = want.map((_, i) => {
     let sum = 0;
@@ -255,7 +285,10 @@ export function easeBends(pace: Pace, curve: Curve): Pace {
     const x = Math.min(n - 1e-9, Math.max(0, (d / curve.length) * n));
     const i = Math.floor(x);
     const u = smoothstep(0, 1, x - i);
-    return slow[i] + (slow[i + 1] - slow[i]) * u;
+    let value = slow[i] + (slow[i + 1] - slow[i]) * u;
+    for (const { at, reach, speed } of easings)
+      value *= 1 - (1 - speed) * (1 - smoothstep(0, reach, Math.abs(d - at)));
+    return Math.max(SLOWEST, value);
   };
   // 元の時刻 → 速さを落とした後の時刻
   const TICK_S = 1 / 60;
@@ -287,6 +320,8 @@ export function easeBends(pace: Pace, curve: Curve): Pace {
 
 // 計画の刻み（秒）
 const KNOT_S = 0.1;
+// 回り方を選ぶときの、粗い刻み（秒）
+const ROUGH_KNOT_S = 0.25;
 // 進む向きから外れてよい角度: ほぼ止まっているとき・普段の速さのとき（これより外れると横歩きに見える）
 const STRAFE: [number, number] = [200 * rad, 36 * rad];
 const STRAFE_SPEED: [number, number] = [8, 60];
@@ -297,18 +332,26 @@ const GOAL_WITHIN = 13 * rad;
 const GOAL_CM: [number, number] = [430, 240];
 // 歩き出した（行く先を変えた）直後は、まだ向き直りきれないので急がせない（秒）
 const GOAL_AFTER_S: [number, number] = [2, 5];
+// 途中の絵を見ている間、進む向きから外れてよい角度と、見始め・見終わりの移り変わり（秒）
+const LOOK_STRAFE = 72 * rad;
+const LOOK_EDGE_S = 0.25;
+// 途中で見る絵が、始めと終わりの向きの間に無いときに、行きつ戻りつを咎める割合
+const LOOK_BACK_SHARE = 0.08;
+// 着くまでに回ってよい角度
+const MOST_TURN = 300 * rad;
 // 回る速さの上限
-const MAX_RATE = 56 * rad;
+const MAX_RATE = 52 * rad;
 // 重み: 躍度、横歩き、絵を見る、行きつ戻りつ、回る速さ
 const W = {
   jerk: 1,
   accel: 0.6,
   strafe: 2200,
   goal: 3000,
+  look: 3000,
   back: 900,
   // 速く歩いている間、進む向きの方を見る（弱く）
   follow: 14,
-  rate: 4000,
+  rate: 9000,
 };
 
 export type YawPlan = {
@@ -319,7 +362,22 @@ export type YawPlan = {
   at(t: number): { yaw: number; rate: number; accel: number };
 };
 
+// 途中で見ている絵（始めの絵を見たままの間も含む）
+export type Look = {
+  // 見ている間（秒）
+  from: number;
+  to: number;
+  // 見始める前に、進む向きではなくこの絵の方へ頭を回している時間（秒）
+  lead: number;
+  // 絵の方向から外れてよい角度（残りは目だけで見る）
+  within: number;
+  bearing(t: number): number;
+};
+
 export type YawInput = {
+  looks?: Look[];
+  // 行く先の絵を探し始めてよい時刻（秒）。これより後は、遠くても絵の方を見る
+  seekFrom?: number;
   // 道のり（cm）
   length: number;
   duration: number;
@@ -346,19 +404,43 @@ export function planYaw(
   input: YawInput,
   winding?: Winding,
 ): YawPlan & { winding: Winding } {
-  const list: Winding[] = winding
-    ? [winding]
-    : [-1, 0, 1].flatMap((a) => [-1, 0, 1].map((b): Winding => [a, b]));
-  let best: (YawPlan & { winding: Winding }) | null = null;
-  for (const w of list) {
-    const plan = solveYaw(input, w[0] * 2 * Math.PI, w[1] * 2 * Math.PI);
-    if (plan && (!best || plan.cost < best.cost))
-      best = { ...plan, winding: w };
+  const solve = (w: Winding, from: YawInput, knot: number) =>
+    solveYaw(from, w[0] * 2 * Math.PI, w[1] * 2 * Math.PI, knot);
+  if (winding) {
+    const plan = solve(winding, input, KNOT_S);
+    // 行く先の向きが変わって、その回り方が使えなくなったら、選び直す
+    return plan ? { ...plan, winding } : planYaw(input);
   }
-  if (best) return best;
-  // 行く先の向きが変わって、その回り方が使えなくなった
-  if (winding) return planYaw(input);
+  // どの回り方でも同じ時刻の値を使うので、1 度だけ計算する
+  const shared: YawInput = {
+    ...input,
+    sample: once(input.sample),
+    looks: input.looks?.map((l) => ({ ...l, bearing: once(l.bearing) })),
+  };
+  const ranked = WINDINGS.flatMap((w) => {
+    const plan = solve(w, shared, ROUGH_KNOT_S);
+    return plan ? [{ w, cost: plan.cost }] : [];
+  }).sort((a, b) => a.cost - b.cost);
+  for (const { w } of ranked) {
+    const plan = solve(w, input, KNOT_S);
+    if (plan) return { ...plan, winding: w };
+  }
   throw new Error("頭の向きを決められません");
+}
+const WINDINGS = [-1, 0, 1].flatMap((a) =>
+  [-1, 0, 1].map((b): Winding => [a, b]),
+);
+// 同じ時刻の値を覚えておく
+function once<T>(f: (t: number) => T): (t: number) => T {
+  const known = new Map<number, T>();
+  return (t) => {
+    let value = known.get(t);
+    if (value === undefined) {
+      value = f(t);
+      known.set(t, value);
+    }
+    return value;
+  };
 }
 
 // 3 次 B スプラインの制御点を未知数にして、罰の和（2 次式と、外れた分だけの 2 次式）を最小にする
@@ -366,15 +448,17 @@ function solveYaw(
   input: YawInput,
   turn: number,
   extra: number,
+  knot: number,
 ): YawPlan | null {
   const { duration, yaw, rate, accel, sample } = input;
-  const n = Math.max(8, Math.round(duration / KNOT_S));
+  const n = Math.max(8, Math.round(duration / knot));
   const h = duration / n;
   // 進む向きを、今の向きに近い側から途切れなくつなぐ
   const heading: number[] = [];
   const bearing: number[] = [];
   const strafe: number[] = [];
   const goalWeight: number[] = [];
+  const looks = input.looks ?? [];
   const pull: number[] = [];
   let previous = yaw;
   for (let i = 0; i <= n; i++) {
@@ -384,21 +468,64 @@ function solveYaw(
     const k =
       smoothstep(...STRAFE_SPEED, s.speed) *
       smoothstep(...SIDESTEP_CM, input.length);
-    strafe.push(STRAFE[0] + (STRAFE[1] - STRAFE[0]) * k);
-    pull.push(k * smoothstep(GOAL_CM[1], GOAL_CM[0], s.left));
+    const t = i * h;
+    const looking = looks.some(
+      (l) =>
+        t > l.from - Math.max(l.lead, 2 * LOOK_EDGE_S) &&
+        t < l.to + 2 * LOOK_EDGE_S,
+    );
+    const limit = STRAFE[0] + (STRAFE[1] - STRAFE[0]) * k;
+    strafe.push(looking ? Math.max(LOOK_STRAFE, limit) : limit);
+    pull.push(looking ? 0 : k * smoothstep(GOAL_CM[1], GOAL_CM[0], s.left));
+    const near = 1 - smoothstep(GOAL_CM[1], GOAL_CM[0], s.left);
+    const { seekFrom } = input;
     goalWeight.push(
-      (1 - smoothstep(GOAL_CM[1], GOAL_CM[0], s.left)) *
-        smoothstep(...GOAL_AFTER_S, i * h),
+      seekFrom === undefined
+        ? near * smoothstep(...GOAL_AFTER_S, t)
+        : smoothstep(seekFrom, seekFrom + 2 * LOOK_EDGE_S, t),
     );
     bearing.push(s.bearing);
   }
   const end = heading[n] + wrapAngle(input.end - heading[n]) + extra;
   // 着いたときに、進む向きから半周を大きく超えて外れる回り方は試さない
   if (Math.abs(end - heading[n]) > STRAFE[0]) return null;
+  // 一回転に近い回り方も試さない
+  if (Math.abs(end - yaw) > MOST_TURN) return null;
   for (let i = 0; i <= n; i++) bearing[i] = end + wrapAngle(bearing[i] - end);
+  // 途中で見る絵の方向と重み（始めから終わりへ回る途中の向きに、一番近い側から見る）
+  const lookAt: { i: number; angle: number; within: number; weight: number }[] =
+    [];
+  let detour = 0;
+  for (const look of looks) {
+    let angle = yaw + (end - yaw) * ((look.from + look.to) / 2 / duration);
+    for (let i = 1; i < n; i++) {
+      const t = i * h;
+      const weight =
+        smoothstep(look.from - LOOK_EDGE_S, look.from + LOOK_EDGE_S, t) *
+        (1 - smoothstep(look.to - LOOK_EDGE_S, look.to + LOOK_EDGE_S, t));
+      if (look.from > 0 ? weight <= 0 : t > look.to + LOOK_EDGE_S) continue;
+      angle += wrapAngle(look.bearing(t) - angle);
+      detour = Math.max(
+        detour,
+        Math.min(yaw, end) - angle,
+        angle - Math.max(yaw, end),
+      );
+      lookAt.push({
+        i,
+        angle,
+        within: look.within,
+        weight:
+          look.from > 0
+            ? weight
+            : 1 - smoothstep(look.to - LOOK_EDGE_S, look.to + LOOK_EDGE_S, t),
+      });
+    }
+  }
   const side = Math.sign(end - yaw);
   // 着く向きが始めの向きに近いとき（同じ壁の絵へ）は、進む向きへ回ってから戻るのが自然なので、逆戻りを咎めない
-  const oneWay = smoothstep(20 * rad, 60 * rad, Math.abs(end - yaw));
+  const oneWay =
+    smoothstep(20 * rad, 60 * rad, Math.abs(end - yaw)) *
+    (detour > 6 * rad ? LOOK_BACK_SHARE : 1);
 
   // 制御点 c[0..n+2]。時刻 i·h の値は (c[i] + 4c[i+1] + c[i+2]) / 6。始めの 3 つと終わりの 3 つは決まっている
   const m = n + 3;
@@ -471,6 +598,8 @@ function solveYaw(
             W.goal * h * goalWeight[i],
           );
       }
+      for (const { i, angle, within, weight } of lookAt)
+        bound(i, mean, angle - within, angle + within, W.look * h * weight);
       const slope = [-1 / h, 1 / h];
       for (let i = 2; i + 1 < m; i++) {
         bound(i, slope, -MAX_RATE, MAX_RATE, W.rate * h);
@@ -559,9 +688,8 @@ function solveBand(
 }
 
 // 今の速度と加速を消していく動き: 時刻 t の位置のずれと速度（x か z の 1 成分）
-export function coast(v0: number, a0: number, t: number) {
-  const u = Math.min(1, t / COAST_S);
-  const T = COAST_S;
+export function coast(v0: number, a0: number, t: number, T = COAST_S) {
+  const u = Math.min(1, t / T);
   // 加速は a0·t·(1 − u)³ の速度で消す
   return {
     d:
