@@ -34,8 +34,6 @@ export type Params = {
   cam: CameraOrbit | null;
   // 操作パネルとボタンを隠す（?clean）。批評用の撮影に使う
   clean: boolean;
-  // 額縁の金箔のマスクを白黒で表示する（?goldMask）。確認用
-  goldMask: boolean;
   // 止まって鑑賞する作品（?stop=girl-with-a-pearl-earring）。?cam はこの作品の前からの角度になる
   stop: string | null;
   // 部屋の座標でカメラを置く（?eye=x,y,z&at=x,y,z、cm）。部屋の全景や角を撮る批評用
@@ -106,7 +104,6 @@ export function readParams(): Params {
     wide: query.has("wide"),
     cam: readOrbit(query),
     clean: query.has("clean"),
-    goldMask: query.has("goldMask"),
     stop: query.get("stop"),
     dist: readNumber(query, "dist"),
     head: (() => {

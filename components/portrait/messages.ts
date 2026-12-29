@@ -56,8 +56,6 @@ export const TROUBLES = {
 };
 
 export const FAILURES: Record<PortraitFailure, string> = {
-  minor:
-    "自動の年齢確認を通らなかったため、描けませんでした。判定は間違うことがあります。18 歳以上の方は、別の写真で試してください",
   photo:
     "この写真からは描けませんでした。1 人で写り、顔が隠れていない、明るい写真で試してください",
   likeness: "あなたに似た絵になりませんでした。別の写真で試してください",

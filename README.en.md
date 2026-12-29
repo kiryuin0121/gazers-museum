@@ -205,7 +205,7 @@ The source code is under the [MIT License](LICENSE). The bundled assets are not 
 
 - Paintings (Mona Lisa, Girl with a Pearl Earring, and the other works in the room): public-domain images from Wikimedia Commons, resized and processed
 - Frame: "Antique Picture Frame, Green Man" by MattMakesSwords - Scans, [Sketchfab](https://sketchfab.com/3d-models/antique-picture-frame-green-man-3f8304e7a4094fd1b67f5db678edeefc), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Duplicated into a four-sided frame, stretched, simplified and given new materials. The credit is also shown on the loading screen
-- Floor, wall lights, spare frame (Fancy Picture Frame 02), paper texture, wallpaper pattern: CC0 from Poly Haven, ambientCG and Cooper Hewitt
+- Floor, wall lights, paper texture, wallpaper pattern: CC0 from Poly Haven, ambientCG and Cooper Hewitt
 - Music: seven pieces by Mussorgsky, Handel, Bach and Tchaikovsky (recordings by the Skidmore College Orchestra, U.S. military ensembles and Musopen, public domain; full list in [docs/credits.md](docs/credits.md))
 - Footsteps: edited from [recordings by nicotep](https://freesound.org/s/804598/) on Freesound (CC0)
 - Face landmark model `face_landmarker.task`: MediaPipe (Google), Apache License 2.0

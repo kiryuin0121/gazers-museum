@@ -2,10 +2,9 @@
 
 export type PortraitStage = "checking" | "painting" | "inspecting";
 
-// minor: 明らかに子どもに見える / photo: 写真が使えない / likeness: 似た絵にならなかった
+// photo: 写真が使えない / likeness: 似た絵にならなかった
 // limit: 回数の上限 / closed: 受け付けていない / failed: 通信や制作の失敗
 export type PortraitFailure =
-  | "minor"
   | "photo"
   | "likeness"
   | "limit"

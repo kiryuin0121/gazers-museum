@@ -213,7 +213,7 @@ bun run start
 
 - 名画（モナ・リザ、真珠の耳飾りの少女、展示室の名画）: Wikimedia Commons のパブリックドメインの画像を縮小・加工
 - 額縁 "Antique Picture Frame, Green Man" by MattMakesSwords - Scans: [Sketchfab](https://sketchfab.com/3d-models/antique-picture-frame-green-man-3f8304e7a4094fd1b67f5db678edeefc)、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。4 辺に組み、伸縮・軽量化・材質の置き換えをしています。クレジットは読み込み画面にも表示しています
-- 床、壁付けの照明、予備の額縁（Fancy Picture Frame 02）、紙の質感、壁紙の柄: Poly Haven、ambientCG、Cooper Hewitt の CC0
+- 床、壁付けの照明、紙の質感、壁紙の柄: Poly Haven、ambientCG、Cooper Hewitt の CC0
 - BGM: ムソルグスキー、ヘンデル、バッハ、チャイコフスキーの 7 曲（Skidmore College Orchestra、米軍の楽団、Musopen の録音、パブリックドメイン。曲目は [docs/credits.md](docs/credits.md)）
 - 足音: Freesound の [nicotep の録音](https://freesound.org/s/804598/)（CC0）を加工
 - 顔のランドマークのモデル `face_landmarker.task`: MediaPipe（Google）、Apache License 2.0

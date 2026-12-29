@@ -132,7 +132,7 @@ export default function PortraitPanel() {
             )}
             <ul className="list-disc space-y-1 pl-5 text-white/70 text-xs leading-relaxed">
               <li>
-                写真は、年齢などの確認と、絵を描くために、米国の OpenAI
+                写真は、描ける写真かの確認と、絵を描くために、米国の OpenAI
                 へ送ります。AI の学習には使われません
               </li>
               <li>

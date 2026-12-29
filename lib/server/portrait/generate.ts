@@ -12,7 +12,7 @@ import { editImage, type ImageFile, OpenAiError } from "./openai";
 import { headPrompt, revisionPrompt } from "./prompt";
 import type { PortraitSettings } from "./settings";
 
-export type RejectReason = "minor" | "photo" | "likeness" | "limit";
+export type RejectReason = "photo" | "likeness" | "limit";
 
 export type GenerateEvent =
   | { type: "stage"; stage: "checking" | "painting" | "inspecting" }
@@ -47,13 +47,12 @@ export async function* paintVisitor(
 ): AsyncGenerator<GenerateEvent> {
   yield { type: "stage", stage: "checking" };
   const photo = await checkPhotos(settings.judgeModel, photos, signal);
-  const { child, onePerson, livePhoto, usable } = photo.answer;
+  const { onePerson, livePhoto, usable } = photo.answer;
   log({
     step: "写真の確認",
     tokens: photo.tokens,
     photo: photo.answer,
   });
-  if (child) return yield { type: "rejected", reason: "minor" };
   if (!onePerson || !livePhoto || !usable)
     return yield { type: "rejected", reason: "photo" };
   if (!(await reserve())) return yield { type: "rejected", reason: "limit" };

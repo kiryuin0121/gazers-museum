@@ -14,8 +14,8 @@ await Promise.all(
     const { answer } = await checkPhotos(portraitSettings().judgeModel, [
       { bytes, type: "image/jpeg" },
     ]);
-    const { child, onePerson, livePhoto, usable } = answer;
-    const ok = !child && onePerson && livePhoto && usable;
+    const { onePerson, livePhoto, usable } = answer;
+    const ok = onePerson && livePhoto && usable;
     console.log(file, ok ? "描く" : "断る", JSON.stringify(answer));
   }),
 );

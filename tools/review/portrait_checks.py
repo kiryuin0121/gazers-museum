@@ -24,7 +24,6 @@ from playwright.async_api import async_playwright
 
 BASE = os.environ.get("BASE_URL", "http://localhost:3000")
 FAILURES = {
-    "minor": "自動の年齢確認を通らなかった",
     "photo": "この写真からは描けませんでした",
     "likeness": "似た絵になりませんでした",
     "limit": "今日の受け付けは終わりました",

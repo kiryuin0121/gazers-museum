@@ -19,7 +19,6 @@ import LoadingScreen from "@/components/LoadingScreen";
 import PortraitControls from "@/components/portrait/PortraitControls";
 import ViewerInput from "@/components/ViewerInput";
 import { DIAG_ON, diag } from "@/lib/diag";
-import { FANCY_FRAME_02, fitFrame } from "@/lib/frameFit";
 import { findGalleryVariant, galleryVariants } from "@/lib/galleryVariants";
 import { NEXT_ROOM_HANGINGS, NEXT_ROOM_WALLS } from "@/lib/nextRoom";
 import { craquelureNormalFile, findPainting } from "@/lib/paintings";
@@ -38,7 +37,6 @@ import TourControls from "../TourControls";
 import AdaptiveResolution from "./AdaptiveResolution";
 import DebugHud from "./DebugHud";
 import Effects from "./Effects";
-import Frame from "./Frame";
 import GalleryRoom, { WALL_TEXTURE_FILES } from "./GalleryRoom";
 import { DeferredEyePainting } from "./HungPicture";
 import InitialAssets from "./InitialAssets";
@@ -165,28 +163,22 @@ const VARIANT_OPTIONS = Object.fromEntries(
 export default function Scene() {
   const params = useMemo(() => readParams(), []);
   const painting = findPainting(params.painting);
-  // 額縁: 彫刻の 1 辺のスキャンから組み立てたものがあればそれを使い、無ければ Poly Haven の額縁を伸ばして使う
+  // 額縁: 彫刻の 1 辺のスキャンから組み立てたもの
   const railFrame = findRailFrame(painting.id);
+  if (!railFrame) throw new Error(`${painting.id} の額縁がありません`);
   // 額縁の内側の縁（同じ物を渡し続ける。変わると絵の材質が作り直される）
   const frameLip = useMemo(
-    () =>
-      railFrame
-        ? { sightCm: railFrame.sightCm, heightCm: railFrame.lipHeightCm }
-        : null,
+    () => ({ sightCm: railFrame.sightCm, heightCm: railFrame.lipHeightCm }),
     [railFrame],
   );
-  const fit = useMemo(
-    () => fitFrame(FANCY_FRAME_02, painting.physicalSizeCm),
-    [painting.physicalSizeCm],
+  const monaLisaFrame: MonaLisaFrame = useMemo(
+    () => ({
+      outerCm: railFrame.outerCm,
+      backZ: railFrame.backZ,
+      frontZ: railFrame.frontZ,
+    }),
+    [railFrame],
   );
-  const monaLisaFrame: MonaLisaFrame = useMemo(() => {
-    const backZ = railFrame?.backZ ?? -FANCY_FRAME_02.canvas.z * fit.scale;
-    return {
-      outerCm: railFrame?.outerCm ?? fit.outerCm,
-      backZ,
-      frontZ: railFrame?.frontZ ?? backZ + 5,
-    };
-  }, [railFrame, fit]);
   const { variantId } = useControls("空間（段階 2）", {
     variantId: {
       label: "案",
@@ -242,10 +234,10 @@ export default function Scene() {
         FLOOR_TEXTURE_FILES,
         painting.base.file,
         craquelureNormalFile(painting),
-        ...(railFrame ? [railTextures()] : []),
+        railTextures(),
         ...hung.flatMap((p) => (p.hanging.image ? [p.hanging.image] : [])),
       ],
-      models: [SCONCE_MODEL_URL, ...(railFrame ? [railFrame.file] : [])],
+      models: [SCONCE_MODEL_URL, railFrame.file],
     };
   }, [placed, stop.id, painting, railFrame]);
   const lookAt = useMemo(() => {
@@ -350,11 +342,7 @@ export default function Scene() {
               monaLisaLip={frameLip}
               activeStop={stop.id}
             />
-            {railFrame ? (
-              <RailFrame meta={railFrame} spot={monaLisaSpot} />
-            ) : (
-              <Frame fit={fit} showGoldMask={params.goldMask} />
-            )}
+            <RailFrame meta={railFrame} spot={monaLisaSpot} />
             <DeferredEyePainting
               painting={painting}
               fixedLid={params.lid}
@@ -362,9 +350,7 @@ export default function Scene() {
               spot={monaLisaSpot}
               stopId="mona-lisa"
               frameLip={frameLip}
-              eager={
-                params.lid != null || params.gaze != null || frameLip === null
-              }
+              eager={params.lid != null || params.gaze != null}
             />
             <ReadyProbe />
           </InitialAssets>
