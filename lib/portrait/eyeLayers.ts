@@ -52,7 +52,12 @@ const LID_SKIN_PX = 34;
 const LID_COVER_PX = 46;
 // 閉じたまぶたの色を決めるときの、目の下の肌の重み（目の上の肌 = 1）
 const BELOW_WEIGHT = 0.08;
+// まぶたの手前の物を探す範囲（塗り替える範囲の外へ）と、上まぶたの線から離す幅（まつげを拾わない）
+const FRONT_REACH_PX = 24;
+const FRONT_GAP_PX = 9;
 const IRIS_BLEND_PX = 6;
+// 上まぶたの線を、描かれた縁に合わせて下げてよい量
+const LID_SINK_MAX_PX = 12;
 // 虹彩が上に動いてよい量。広いと、下に白目が出てにらんで見える
 const GAZE_UP_PX = 12;
 // 下まぶたの線を、虹彩の中心から半径の何倍より近づけないか
@@ -136,6 +141,8 @@ export type EyeShape = {
   upper: (number | null)[];
   lower: (number | null)[];
   closed: (number | null)[];
+  // 上まぶたの線を、描かれた縁に合わせて下げた量（px）
+  sink: number;
   // 虹彩の縁のはっきりしている度合い（自動の判定に使う）
   irisContrast: number;
 };
@@ -266,6 +273,37 @@ function refineIris(
   return best;
 }
 
+// 虹彩の上で、上まぶたの線から何 px 下までまぶたの肌が続いているか（線が合っていれば 0）
+function lidSink(
+  light: Plane,
+  upper: (number | null)[],
+  iris: { x: number; y: number; radius: number },
+): number {
+  const at = (x: number, y: number) =>
+    light.data[clamp(Math.round(y), 0, light.height - 1) * light.width + x];
+  const inside: number[] = [];
+  for (let y = -0.3; y <= 0.5; y += 0.1)
+    for (let x = -0.5; x <= 0.5; x += 0.1)
+      inside.push(
+        at(Math.round(iris.x + x * iris.radius), iris.y + y * iris.radius),
+      );
+  const dark = median(inside);
+  const depths: number[] = [];
+  const reach = Math.round(iris.radius * 0.65);
+  for (let x = Math.round(iris.x) - reach; x <= iris.x + reach; x++) {
+    const u = upper[x];
+    if (u === undefined || u === null) continue;
+    // 線のすぐ上の肌。肌と虹彩の明るさが近い列（髪や影の掛かった所）は使わない
+    const skin = median([3, 5, 7, 9, 11].map((d) => at(x, u - d)));
+    if (skin - dark < 0.06) continue;
+    const edge = dark + (skin - dark) * 0.5;
+    let depth = 0;
+    while (depth < LID_SINK_MAX_PX && at(x, u + depth) > edge) depth++;
+    depths.push(depth);
+  }
+  return depths.length < reach * 0.6 ? 0 : median(depths);
+}
+
 export function eyeShape(
   image: Raster,
   points: FacePoints,
@@ -291,7 +329,6 @@ export function eyeShape(
     lower: lowerControl,
     closed: lowerControl.map(([x, y]) => [x, y + 1]),
   };
-  const upper = columnProfile(lids, "upper", crop.width);
   const lower = columnProfile(lids, "lower", crop.width);
   const closed = columnProfile(lids, "closed", crop.width);
 
@@ -302,13 +339,22 @@ export function eyeShape(
       const [x, y] = at(i);
       return sum + Math.hypot(x - cx, y - cy);
     }, 0) / mesh.irisEdge.length;
+  // 顔の点の上まぶたが、描かれた縁より高いことがある。まぶたの肌が虹彩の色に混ざり、虹彩がまぶたの上へはみ出すので、下げて合わせる
+  const light = luminancePlane(blur(image, 1.2));
+  const sink = lidSink(light, columnProfile(lids, "upper", crop.width), {
+    x: cx,
+    y: cy,
+    radius,
+  });
+  // 3 次ベジェの真ん中は、内側の 2 点を動かした量の 3/4 だけ動く
+  lids.upper = lids.upper.map(([x, y]) => [x, y + sink / 0.75]);
+  const upper = columnProfile(lids, "upper", crop.width);
   const open = (x: number, y: number) => {
     const column = clamp(Math.round(x), 0, crop.width - 1);
     const u = upper[column];
     const l = lower[column];
     return u !== null && l !== null && y > u + 3 && y < l - 2;
   };
-  const light = luminancePlane(blur(image, 1.2));
   const found = refineIris(light, { x: cx, y: cy, radius }, eyeWidth, open);
   const iris =
     found.value > 0.02
@@ -331,6 +377,7 @@ export function eyeShape(
   const mid = clamp(Math.round((left[0] + right[0]) / 2), 0, crop.width - 1);
   return {
     side,
+    sink,
     iris,
     opening: {
       x: (left[0] + right[0]) / 2,
@@ -564,7 +611,7 @@ export function buildEyeLayers(
     }
 
   const pieces = shapes.map((eye) => irisPieces(flat, eye));
-  const closedLid = closedLids(image, shapes, grain);
+  const lidLayers = closedLids(image, shapes, grain);
 
   // 描かれた位置の合成（シェーダーと同じ順）と、元の絵との比
   const atlasParts: { image: Raster; at: number[] }[] = [];
@@ -668,10 +715,11 @@ export function buildEyeLayers(
       under,
       ratio,
       strong,
-      scratch: raster(4, 4, 4),
+      // まぶたより手前にある前髪と眼鏡の枠。表面に固定の層なので、まぶたが下りても上に残る
+      scratch: lidLayers.front,
       lidRatio: raster(4, 4, 3, 0.5),
-      low: image,
-      lidClosed: closedLid,
+      low: lidLayers.skin,
+      lidClosed: lidLayers.closed,
       atlas: packAtlas(atlasParts),
     },
     settings: {
@@ -972,10 +1020,14 @@ function closedLids(
   image: Raster,
   shapes: EyeShape[],
   grain: (x: number, y: number, strength: number) => number,
-): Raster {
+): { closed: Raster; front: Raster; skin: Raster } {
   const { width, height } = image;
   const out = raster(width, height, 3);
   out.data.set(image.data);
+  const front = raster(width, height, 4);
+  // 伸ばして下ろすまぶたの肌（手前の物を除いた絵）
+  const skin = raster(width, height, 3);
+  skin.data.set(image.data);
   for (const eye of shapes) {
     const [x0, x1] = [eye.lids.corners[0][0], eye.lids.corners[1][0]];
     const from = Math.max(0, Math.ceil(x0));
@@ -1016,6 +1068,15 @@ function closedLids(
       if (p.l > usual * 0.85 && p.l < usual * 1.45)
         weight.data[p.i] = below(p.i) ? BELOW_WEIGHT : 1;
     const surface = blur(pullPush(image, weight), 6);
+    const ahead = inFront(image, surface, eye, (x) => top(x));
+    for (let i = 0; i < ahead.data.length; i++) {
+      const a = ahead.data[i];
+      if (a <= front.data[i * 4 + 3]) continue;
+      front.data[i * 4 + 3] = a;
+      for (let c = 0; c < 3; c++)
+        skin.data[i * 3 + c] =
+          image.data[i * 3 + c] * (1 - a) + surface.data[i * 3 + c] * a;
+    }
     // 筆の跡: 目の下の肌の細かい明暗を、そのまま平行に写す（眼鏡の縁や深いしわのある所は使わない）
     let reach = 0;
     for (let x = from; x <= to; x++) {
@@ -1090,11 +1151,73 @@ function closedLids(
         const g = grain(x, y, 0.8) * stroke(x, y);
         for (let c = 0; c < 3; c++) {
           const s = clamp(surface.data[i + c] * round * g, 0, 1);
-          const skin = image.data[i + c] * (1 - cover) + s * cover;
-          out.data[i + c] = skin * (1 - line) + lash[c] * line;
+          const painted = image.data[i + c] * (1 - cover) + s * cover;
+          out.data[i + c] = painted * (1 - line) + lash[c] * line;
         }
       }
     }
+  }
+  // 縮小版を読むときに縁がにじまないよう、色は不透明でない所にも入れておく
+  for (let i = 0; i < width * height; i++)
+    for (let c = 0; c < 3; c++) front.data[i * 4 + c] = image.data[i * 3 + c];
+  return { closed: out, front, skin };
+}
+
+// まぶたの手前にある物（前髪、眼鏡の枠）の不透明度。
+// まぶたの肌と明るさが違い、塗り替える範囲の上や横の外まで続いているものだけを拾う（二重の線は、範囲の中で終わる）
+function inFront(
+  image: Raster,
+  surface: Raster,
+  eye: EyeShape,
+  top: (x: number) => number,
+): Plane {
+  const { width, height } = image;
+  const out = plane(width, height);
+  const [a, b] = eye.lids.corners;
+  const from = Math.max(0, Math.round(a[0]) - FRONT_REACH_PX);
+  const to = Math.min(width - 1, Math.round(b[0]) + FRONT_REACH_PX);
+  const highest = Math.min(a[1], b[1]);
+  const fine = blur(image, 0.7);
+  const unlike = plane(width, height);
+  const stack: number[] = [];
+  const reached = new Uint8Array(width * height);
+  for (let x = from; x <= to; x++) {
+    const line = eye.upper[x] ?? (x < (a[0] + b[0]) / 2 ? a[1] : b[1]);
+    const start = Math.max(
+      0,
+      Math.round(top(clamp(x, Math.ceil(a[0]), Math.floor(b[0])))) -
+        FRONT_REACH_PX,
+    );
+    for (let y = start; y < line - FRONT_GAP_PX; y++) {
+      const i = y * width + x;
+      const ratio =
+        luminance(fine.data, i * 3) /
+        Math.max(luminance(surface.data, i * 3), 0.02);
+      unlike.data[i] =
+        Math.max(
+          smooth01((0.9 - ratio) / 0.22),
+          smooth01((ratio - 1.2) / 0.3),
+        ) * smooth01((line - FRONT_GAP_PX - y) / 6);
+      // 上の外か、目尻・目頭より高い所の横の外から続く物
+      const outside =
+        y <= start + 2 || ((x === from || x === to) && y < highest - 24);
+      if (outside && unlike.data[i] > 0.3) {
+        reached[i] = 1;
+        stack.push(i);
+      }
+    }
+  }
+  while (stack.length) {
+    const i = stack.pop() as number;
+    out.data[i] = unlike.data[i];
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const j = i + dy * width + dx;
+        if (j < 0 || j >= reached.length || reached[j]) continue;
+        if (unlike.data[j] <= 0.12) continue;
+        reached[j] = 1;
+        stack.push(j);
+      }
   }
   return out;
 }
