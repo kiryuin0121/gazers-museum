@@ -1,0 +1,29 @@
+{
+  "label": "鷹匠の下絵 1",
+  "out": "assets-src/portraits/falconer/draft-1.png",
+  "size": "1280x1600",
+  "quality": "high",
+  "images": ["assets-src/portraits/references/holbein-cheseman.jpg"],
+  "prompt": [
+    "INPUTS",
+    "Image 1: a finished oil painting from 1533. Use it for how fur, linen, feathers, a leather falcon hood and skin are painted, and for how a falcon stands on a gloved fist. Do not copy its person, pose, composition, background colour or lettering.",
+    "",
+    "SCENE",
+    "An oil portrait on an oak panel, painted in the 1530s with complete seriousness. A falconer, about to unhood the bird before releasing it, has just noticed the viewer.",
+    "",
+    "SUBJECT",
+    "A fictional adult of about thirty with a plain, calm face, short dark hair and bare head. Unsmiling, lips closed, looking straight at the viewer with both irises centred. Forehead, both eyes, both ears and the hairline are unobstructed.",
+    "",
+    "COMPOSITION",
+    "Vertical panel, figure shown from just above the waist. The head, crown to chin, is 28 percent of the panel height; its centre is 42 percent from the left edge and the eyes are 33 percent down from the top. The body turns about 35 degrees toward the right side of the picture; the face is turned back to be almost frontal and upright. On the right side of the picture, a small peregrine falcon with folded wings stands on the falconer's gloved fist, which is held at the height of the lower chest. The top of the falcon's hood is lower than the falconer's chin. A clear strip of background separates the face from the falcon, and there is a little background to the right of the bird. The other gloved hand reaches across from the lower left and holds the short plume on top of the falcon's hood between thumb and forefinger. The face is the lightest area, then the linen collar; the falcon's breast is a step darker.",
+    "",
+    "COSTUME",
+    "A white linen shirt with a low, plain standing collar closed at the throat with one small tie. Over it a black-brown wool doublet, closed at the front. Over that a heavy dark brown wool gown with a wide collar of brown marten fur that lies low and flat, outside the collarbones, leaving the neck and the linen collar fully visible. On the fist, a thick buff leather falconry gauntlet with a wide cuff that covers the wrist. On the other hand, a thin brown leather glove tucked into the sleeve. No bare skin except the head and neck. The falcon wears a plain dark red leather hood covering both eyes. One leather strap runs from the falcon's legs, down through the closed fist, and hangs below it.",
+    "",
+    "PAINTING",
+    "Thin translucent glazes over a warm ground. Soft transitions in the skin, crisp small highlights only where a surface is hard or wet. Fur and feathers built from fine separate strokes laid over a dark underlayer. One window light from the upper left. Plain grey-green background of middle value, slightly lighter behind the shadowed side of the figure, with no objects in it. Aged amber varnish, edges a little darker. Fine irregular cracks in the background and costume, very faint on the face.",
+    "",
+    "CONSTRAINTS",
+    "Every object is painted by the same hand under the same light. One person, two hands, five fingers on each visible glove. No hat, no jewellery, no text, signature, border or frame."
+  ]
+}

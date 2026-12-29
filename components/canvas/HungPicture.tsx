@@ -1,7 +1,8 @@
 "use client";
 
-import { useThree } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import {
+  type ComponentProps,
   type ReactNode,
   Suspense,
   useEffect,
@@ -10,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { texture, uniform } from "three/tsl";
 import {
   DoubleSide,
   type Group,
@@ -17,6 +19,7 @@ import {
   type Object3D,
   SRGBColorSpace,
   Texture,
+  type TextureNode,
   type WebGPURenderer,
 } from "three/webgpu";
 import { useDecodedTexture } from "@/lib/decodedTexture";
@@ -31,11 +34,24 @@ import {
 import type { Painting as PaintingData } from "@/lib/paintings";
 import { type FixedGaze, readParams } from "@/lib/params";
 import type { RailFrameMeta } from "@/lib/railFrames";
+import { tourRuntime } from "@/lib/tour/runtime";
 import { hungCanvasNodes, hungFrameNodes } from "@/shaders/hungPicture";
 import type { SpotUniforms } from "@/shaders/virtualLight";
 import { eyesLoadAfter, useExhibitStore } from "@/stores/exhibit";
-import Painting, { StillPainting } from "./Painting";
+import Painting, { prepareColorTexture, StillPainting } from "./Painting";
 import RailFrame from "./RailFrame";
+
+// 下描きの絵から、仕上がった絵へ移る時間（秒）
+const REVEAL_SECONDS = 10;
+
+// 下描きの絵（表面の素材つき）と、色が入る順番、下地の見える範囲の画像。
+// slow: 絵の前に立っているときに、ゆっくり見せる。そうでなければすぐに移す
+type Reveal = {
+  slow: boolean;
+  painting: ComponentProps<typeof StillPainting>["painting"];
+  order: string;
+  bare: string;
+};
 
 // 展示室に掛けた、目の動かない絵（ダミーと、目が動く前の作品の枠）。額縁は断面を一周させた軽い形。
 // 置く位置は親（壁の座標系、額縁の裏が z = 0）で決める。光は焼き込みのスポットライトから受ける
@@ -46,7 +62,10 @@ export default function HungPicture({
   rail = null,
   deferImage = false,
   eyePainting = null,
+  reveal = null,
 }: {
+  // 下描きの絵から、目が動く絵へ仕上がっていく枠（来館者の肖像）
+  reveal?: Reveal | null;
   // 目が動く絵（段階 9）。展示室が出てから目元の層を読み、届くまでは止まった画像を見せる
   eyePainting?: PaintingData | null;
   hanging: Hanging;
@@ -67,7 +86,20 @@ export default function HungPicture({
     : FRAME_OVERLAP_CM;
   const image = hanging.image;
   // 目が動く絵に入れ替わったら、止まった画像の板は描かない
-  const [eyeShown, setEyeShown] = useState(false);
+  const [shownId, setShownId] = useState<string | null>(null);
+  const eyeReady = eyePainting !== null && shownId === eyePainting.id;
+  const [coveredId, setCoveredId] = useState<string | null>(null);
+  const dissolves = reveal !== null;
+  // 下描きの絵を、仕上がりと同じ表面の材質で出せたか
+  const [underShown, setUnderShown] = useState(false);
+  // 仕上がった絵が、下描きの下から出終わったか
+  const revealed = eyeReady && coveredId === eyePainting.id;
+  // 確認の撮影が、来館者の絵が出るまで待つための目印（tools/review/portrait_flow.py）
+  useEffect(() => {
+    if (dissolves)
+      document.documentElement.toggleAttribute("data-visitor-shown", revealed);
+  }, [dissolves, revealed]);
+  const stillShown = reveal ? !underShown && !revealed : !eyeReady;
   // 額縁の内側の縁（同じ物を渡し続ける。変わると絵の材質が作り直され、コンパイルし直しになる）
   const frameLip = useMemo(
     () => (rail ? { sightCm: rail.sightCm, heightCm: rail.lipHeightCm } : null),
@@ -136,18 +168,33 @@ export default function HungPicture({
         {eyePainting && (
           <AfterReady>
             <EyePaintingSlot
+              key={eyePainting.id}
               painting={eyePainting}
               spot={spot}
               frameLip={frameLip as NonNullable<typeof frameLip>}
               stopId={hanging.id}
-              onShown={() => setEyeShown(true)}
+              onShown={() => setShownId(eyePainting.id)}
+            />
+          </AfterReady>
+        )}
+        {reveal && !revealed && (
+          <AfterReady>
+            <UnderPaintingSlot
+              reveal={reveal}
+              spot={spot}
+              frameLip={frameLip as NonNullable<typeof frameLip>}
+              stopId={hanging.id}
+              start={eyeReady}
+              finished={eyePainting?.base.file ?? null}
+              onShown={setUnderShown}
+              onDone={() => setCoveredId(eyePainting?.id ?? null)}
             />
           </AfterReady>
         )}
         <mesh
           material={materials.canvas}
           receiveShadow={castShadow}
-          visible={!eyeShown}
+          visible={stillShown}
         >
           <planeGeometry args={[hanging.sizeCm.width, hanging.sizeCm.height]} />
         </mesh>
@@ -278,14 +325,133 @@ function EyePaintingLoader({
   stopId,
   onShown,
 }: EyePaintingSlotProps) {
+  const params = useMemo(() => readParams(), []);
+  return (
+    <CompiledGroup
+      onShown={() => {
+        onShown();
+        useExhibitStore.getState().markEyesShown(painting.id);
+      }}
+    >
+      <Painting
+        painting={painting}
+        spot={spot}
+        stopId={stopId}
+        fixedLid={params.lid}
+        fixedGaze={params.gaze}
+        frameLip={frameLip}
+      />
+    </CompiledGroup>
+  );
+}
+
+type UnderPaintingProps = Omit<EyePaintingSlotProps, "painting" | "onShown"> & {
+  reveal: Reveal;
+  start: boolean;
+  // 仕上がった絵の画像（下塗りの明暗に使う）
+  finished: string | null;
+  onShown: (shown: boolean) => void;
+  onDone: () => void;
+};
+
+// 既存の絵の目が入れ替わってから読む（展示室が出た直後に、コンパイルを重ねない）
+function UnderPaintingSlot(props: UnderPaintingProps) {
+  const after = eyesLoadAfter(props.stopId);
+  const waiting = useExhibitStore(
+    (state) => after !== null && !state.eyesShown.includes(after),
+  );
+  return waiting ? null : <UnderPainting {...props} />;
+}
+
+// 下描きの絵。仕上がった絵のすぐ手前に重ね、用意ができたら（start）下塗りをしてから色を入れる
+function UnderPainting({
+  reveal,
+  spot,
+  frameLip,
+  stopId,
+  start,
+  finished,
+  onShown,
+  onDone,
+}: UnderPaintingProps) {
+  const dissolve = useMemo(
+    () => ({
+      order: reveal.order,
+      bare: reveal.bare,
+      amount: uniform(0),
+      finished: texture(placeholderImage()),
+    }),
+    [reveal.order, reveal.bare],
+  );
+  const progress = useRef(0);
+  useEffect(() => () => onShown(false), [onShown]);
+  useEffect(() => {
+    tourRuntime.revealing = stopId;
+    return () => {
+      tourRuntime.revealing = null;
+    };
+  }, [stopId]);
+  useFrame((_, delta) => {
+    if (!start) {
+      // 別の絵に替わったら、また下描きから始める
+      progress.current = 0;
+      dissolve.amount.value = 0;
+      return;
+    }
+    if (progress.current >= 1) return;
+    if (reveal.slow) {
+      // 絵の前に立ち止まるまで待つ
+      const { walking, approaching, stopIds } = tourRuntime;
+      if (walking || stopIds[approaching] !== stopId) return;
+      progress.current += Math.min(delta, 0.1) / REVEAL_SECONDS;
+    } else progress.current = 1;
+    dissolve.amount.value = Math.min(1, progress.current);
+    if (progress.current >= 1) onDone();
+  });
+  return (
+    <CompiledGroup onShown={() => onShown(true)}>
+      {finished && (
+        <Suspense fallback={null}>
+          <FinishedImage url={finished} node={dissolve.finished} />
+        </Suspense>
+      )}
+      <StillPainting
+        painting={reveal.painting}
+        spot={spot}
+        frameLip={frameLip}
+        dissolve={dissolve}
+      />
+    </CompiledGroup>
+  );
+}
+
+// 仕上がった絵の画像を、下描きの材質に渡す（描く物は無い。Painting と同じ設定で読み、同じテクスチャを使う）
+function FinishedImage({ url, node }: { url: string; node: TextureNode }) {
+  const map = useDecodedTexture(url, prepareColorTexture);
+  useLayoutEffect(() => {
+    node.value = map;
+  }, [map, node]);
+  return null;
+}
+
+// 裏のコンパイルは必ず 1 つずつ行う。compileAsync は途中で描画に譲る間、renderer の状態を 1 か所に控えるので、
+// 2 つ重なると控えが上書きされ、その後の描画が画面に出なくなる（2026-12-29 に来館者の枠で確認）
+let compiling: Promise<unknown> = Promise.resolve();
+
+// 後から読んだ物を、通常の描画に映らないレイヤーのまま裏でコンパイルし、終わってから出す
+function CompiledGroup({
+  children,
+  onShown,
+}: {
+  children: ReactNode;
+  onShown: () => void;
+}) {
   const group = useRef<Group>(null);
   const gl = useThree((state) => state.gl) as unknown as WebGPURenderer;
   const scene = useThree((state) => state.scene);
   const camera = useThree((state) => state.camera);
-  const params = useMemo(() => readParams(), []);
   const onShownRef = useRef(onShown);
   onShownRef.current = onShown;
-  const paintingId = painting.id;
 
   // 描画の前に隠す（useEffect だと、隠す前の 1 フレームで描かれて同期のコンパイルが起きる）
   useLayoutEffect(() => {
@@ -302,7 +468,10 @@ function EyePaintingLoader({
     const compileCamera = camera.clone();
     compileCamera.layers.enableAll();
     let cancelled = false;
-    gl.compileAsync(root, compileCamera, scene)
+    compiling = compiling
+      .then(() =>
+        cancelled ? undefined : gl.compileAsync(root, compileCamera, scene),
+      )
       .catch(() => {
         // 前倒しに失敗しても、描画のときにコンパイルされる
       })
@@ -311,25 +480,13 @@ function EyePaintingLoader({
         for (const object of culled) object.frustumCulled = true;
         for (const object of objects) object.layers.set(0);
         onShownRef.current();
-        useExhibitStore.getState().markEyesShown(paintingId);
       });
     return () => {
       cancelled = true;
     };
-  }, [gl, scene, camera, paintingId]);
+  }, [gl, scene, camera]);
 
-  return (
-    <group ref={group}>
-      <Painting
-        painting={painting}
-        spot={spot}
-        stopId={stopId}
-        fixedLid={params.lid}
-        fixedGaze={params.gaze}
-        frameLip={frameLip}
-      />
-    </group>
-  );
+  return <group ref={group}>{children}</group>;
 }
 
 // 絵の画像を読み、材質のテクスチャを差し替える（描く物は無い）

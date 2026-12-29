@@ -1,0 +1,16 @@
+{
+  "label": "鷹匠の入口の絵（頭部だけ下描き）1",
+  "out": "assets-src/portraits/falconer/unfinished-1.png",
+  "size": "1536x1536",
+  "quality": "high",
+  "images": ["services/portrait/costumes/falconer/head.png"],
+  "prompt": [
+    "Image 1 is a crop from an oil painting of the 1530s, to edit. Show the painting at an earlier moment: the painter has finished the clothing, the glove and the background, but the sitter has not come yet, so the head and neck are not painted.",
+    "",
+    "CHANGE ONLY the head, hair and neck of the sitter. Remove them completely. In their place is the bare priming of the oak panel: a warm, pale buff-grey ground, matt, slightly uneven and thinly brushed, with a little of the wood grain showing through. On this ground the painter has only placed the head with a few sparse brush lines in thinned brown paint: one light egg-shaped outline of the head at the same size, place, tilt and slight turn as the old head, one vertical centre line and one horizontal line where the eyes will be, both following the roundness of the head, and two short lines for the neck running down into the collar. The lines vary in weight, break off and are drawn by a sure hand. No eyes, no nose, no mouth, no hair, no shading, no letters.",
+    "",
+    "The bare ground follows the shape of the head and neck: the finished grey-green background was painted up to it with soft, slightly irregular brush edges, leaving a thin margin of ground outside the drawn outline.",
+    "",
+    "KEEP everything else of image 1 in exactly the same place, size, colour and paint handling: the white linen standing collar with its small tie, the brown fur collar, the dark gown, the gloved hand at the lower right and the grey-green background. The same warm varnish and the same light from the upper left lie over the whole picture, so the bare ground is no brighter than the linen collar."
+  ]
+}

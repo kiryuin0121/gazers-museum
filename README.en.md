@@ -17,7 +17,7 @@ Only the irises and eyelids move, to keep as much of the originals' character as
 - Live site: https://gazers-museum.vercel.app
 - To run it yourself, see [Running it locally](#-running-it-locally)
 
-It runs in desktop and mobile browsers, and falls back to WebGL2 where WebGPU is not available. The camera feed is processed on your device and never sent anywhere. The on-screen text is in Japanese only.
+It runs in desktop and mobile browsers, and falls back to WebGL2 where WebGPU is not available. The camera feed used for viewing is processed on your device and never sent anywhere. The optional visitor portrait sends one photo to OpenAI after you agree to it. The on-screen text is in Japanese only.
 
 ## <img src="./docs/icons/list.svg" width="24" height="24" alt="" /> Contents
 
@@ -151,6 +151,7 @@ Because the MediaPipe wasm comes from a CDN rather than the repository, camera m
 | [`components/canvas/ReadyProbe.tsx`](components/canvas/ReadyProbe.tsx) | Ahead-of-time compilation and the ready check |
 | [`components/canvas/GalleryRoom.tsx`](components/canvas/GalleryRoom.tsx), [`lib/galleryRoom.ts`](lib/galleryRoom.ts) | Room shape and hanging positions |
 | [`components/canvas/NextRoom.tsx`](components/canvas/NextRoom.tsx), [`lib/nextRoom.ts`](lib/nextRoom.ts) | Neighbouring room: shape, hanging positions and how it loops back |
+| [`components/portrait/`](components/portrait/), [`lib/portrait/`](lib/portrait/), [`lib/server/portrait/`](lib/server/portrait/) | Visitor portraits: taking the photo, painting and assembling (guide in Japanese: [`services/portrait/README.md`](services/portrait/README.md)) |
 | [`components/canvas/Painting.tsx`](components/canvas/Painting.tsx), [`shaders/eyePainting.ts`](shaders/eyePainting.ts) | Paintings with moving eyes |
 | [`data/paintings/`](data/paintings/) | Per-painting eye positions and movement amounts |
 | [`lib/gaze/gazeEngine.ts`](lib/gaze/gazeEngine.ts) | Gaze and blink behavior |

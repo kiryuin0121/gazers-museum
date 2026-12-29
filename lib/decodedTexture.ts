@@ -41,6 +41,17 @@ class DecodedTextureLoader extends TextureLoader {
   }
 }
 
+const blobTextures = new Map<string, Texture>();
+
+// もう使わない画像を、読み込みの控えと GPU から外す（来館者が外した絵。URL ごとに控えが残り続けるため）
+export function releaseTextures(urls: string[]) {
+  for (const url of urls) {
+    const loaded = blobTextures.get(url);
+    blobTextures.delete(url);
+    useLoader.clear(DecodedTextureLoader, url);
+    loaded?.dispose();
+  }
+}
 // drei の useTexture と同じ使い方（1 枚・配列・名前付き）。読み込んだら GPU へ先に送っておく
 type Input = string | string[] | Record<string, string>;
 type Output<T extends Input> = T extends string
@@ -79,9 +90,15 @@ export function useDecodedTexture<T extends Input>(
   useLayoutEffect(() => {
     onLoad?.(textures);
   }, [onLoad]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: urls は loaded と一緒に変わる
   useEffect(() => {
     const list = Array.isArray(loaded) ? loaded : [loaded];
     for (const texture of list) gl.initTexture(texture);
+    // 後で手放す物（端末の中で作った画像）だけを覚えておく
+    const names = (Array.isArray(urls) ? urls : [urls]) as string[];
+    names.forEach((url, i) => {
+      if (url.startsWith("blob:")) blobTextures.set(url, list[i]);
+    });
   }, [gl, loaded]);
   return textures;
 }

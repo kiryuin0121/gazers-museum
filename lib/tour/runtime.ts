@@ -23,6 +23,8 @@ export const tourRuntime = {
   roomTurned: false,
   // ピントを合わせる点（部屋の座標）
   focus: new Vector3(),
+  // 下描きから仕上がっていく途中の枠の id（その間は、まばたきをしない）
+  revealing: null as string | null,
   // 部屋全体を見渡している割合（0〜1）。敷居をまたぐ間は、手前から奥までピントが合って見える
   overview: 0,
 };

@@ -1,0 +1,11 @@
+{
+  "label": "試験用の架空の人物 b",
+  "out": "assets-src/portraits/people/b.png",
+  "size": "1024x1280",
+  "quality": "high",
+  "images": [],
+  "prompt": [
+    "A casual smartphone selfie photograph taken at arm's length, unretouched, ordinary phone front camera, slight wide-angle distortion, visible skin texture and small asymmetries. A fictional adult who does not resemble any real or famous person.",
+    "A Black woman of about forty-five, round face, wide nose, long braids that fall in front of both shoulders, thin round metal glasses, gap-free closed-lip expression, faint lines around the eyes. Yellow T-shirt. Standing beside a window that lights the right side of the picture."
+  ]
+}

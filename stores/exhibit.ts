@@ -36,5 +36,7 @@ export const EYE_LOAD_ORDER = [
 ];
 export function eyesLoadAfter(id: string): string | null {
   const i = EYE_LOAD_ORDER.indexOf(id);
+  // 一覧に無い絵（来館者の肖像）は、最後に読む
+  if (i < 0) return EYE_LOAD_ORDER[EYE_LOAD_ORDER.length - 1];
   return i > 0 ? EYE_LOAD_ORDER[i - 1] : null;
 }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { diag } from "@/lib/diag";
 import { useTourStore } from "@/lib/tour/runtime";
 import { useExhibitStore } from "@/stores/exhibit";
+import { usePortraitStore } from "@/stores/portrait";
 
 // 次の作品へ・前の作品へ（段階 5b）。
 // - PC: 画面の左右の端の矢印と、キーボードの ← →
@@ -26,7 +27,9 @@ export default function TourControls({
   requireEntry?: boolean;
 }) {
   const entered = useExhibitStore((state) => state.entered);
-  const enabled = entered || !requireEntry;
+  // 撮影の画面を開いている間は、矢印キーや払う操作で歩き出さない
+  const posing = usePortraitStore((state) => state.panelOpen);
+  const enabled = (entered || !requireEntry) && !posing;
   const requestTour = useTourStore((state) => state.request);
   const request = useCallback(
     (direction: 1 | -1) => {
@@ -102,7 +105,7 @@ export default function TourControls({
     };
   }, [request]);
 
-  if (hideArrows) return null;
+  if (hideArrows || posing) return null;
   const arrow = (direction: 1 | -1) => (
     <button
       type="button"

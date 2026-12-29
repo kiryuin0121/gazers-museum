@@ -60,6 +60,26 @@
         "horizontal": 0.0010214504596527457,
         "vertical": 0.0010214504596527457
       }
+    },
+    {
+      "id": "portrait-4x5",
+      "file": "/models/green-man/frame-portrait-4x5.glb",
+      "outerCm": {
+        "width": 88.64794921875,
+        "height": 102.64794921875
+      },
+      "sightCm": {
+        "width": 54.4,
+        "height": 68.4
+      },
+      "lipHeightCm": 1.5699999999999998,
+      "backZ": -2.471839427947998,
+      "frontZ": 2.324632406234741,
+      "triangles": 177928,
+      "stretch": {
+        "horizontal": -0.0749486987394548,
+        "vertical": 0.15305690368391925
+      }
     }
   ],
   "scanMedianLuminance": 0.13293

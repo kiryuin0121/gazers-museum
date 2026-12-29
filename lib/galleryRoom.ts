@@ -43,6 +43,8 @@ export type Hanging = {
   // 目の動かない画像（public/paintings/gallery/）。目が動く作品（モナリザ）は null
   image: string | null;
   frame: FrameStyle | null;
+  // 彫刻の額縁（lib/railFrames.ts の id）。kind が dummy の枠でも、断面の額縁の代わりに使う
+  rail?: string;
   // 絵と額縁に当てる光の倍率（省略すると 1）。暗い絵が、まわりの壁の光に沈まないように
   light?: number;
 };
@@ -290,13 +292,16 @@ export const HANGINGS: Hanging[] = [
   ),
 ];
 
+// 来館者の絵を掛ける枠（隣の部屋。lib/nextRoom.ts）
+export const VISITOR_FRAME_ID = "visitor-portrait";
+
 // 止まって鑑賞する順（一周する順）。この部屋の作品をすべて見てから敷居をまたいで隣の部屋へ入り、
 // 隣の部屋の奥の敷居をまたぐと、この部屋の入口へ戻る（lib/nextRoom.ts）
 export const STOP_ORDER = [
   "mona-lisa",
   "girl-with-a-pearl-earring",
   "kiritan",
-  "lady-with-an-ermine",
+  VISITOR_FRAME_ID,
   "straw-hat",
 ];
 

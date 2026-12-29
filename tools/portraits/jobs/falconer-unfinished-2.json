@@ -1,0 +1,18 @@
+{
+  "label": "鷹匠の入口の絵（下地を広げ、襟も描きかけ）2",
+  "out": "assets-src/portraits/falconer/unfinished-2.png",
+  "size": "1536x1536",
+  "quality": "high",
+  "images": ["services/portrait/costumes/falconer/head.png"],
+  "prompt": [
+    "Image 1 is a crop from an oil painting of the 1530s, to edit. Show the same painting at an earlier moment, honestly unfinished: the gown, the lower fur and the glove are finished, but the sitter has not come yet, so the head is only laid in with a few brush lines on the bare priming of the panel.",
+    "",
+    "THE BARE PRIMING. Remove the head, hair and neck completely. The bare area is much larger than the head and does NOT have the shape of a head: an irregular, roughly square patch that reaches about half a head-width beyond the head on the left, on the right and above, and runs down over the collar and the top of the fur. At its border the grey-green background simply stops in loose, dry, uneven strokes of a broad brush, some long, some short, with priming showing between them; nowhere does the border follow the outline of the head. The priming is a cool, chalky, pale stone grey, clearly not the colour of skin, brushed on with a wide brush, with faint streaks and a little vertical oak grain. No cloth or canvas weave.",
+    "",
+    "THE DRAWING. On this priming, in the middle of the bare patch, the painter has drawn the sitter with a brush in thinned dark brown paint, at the same size, place, tilt and slight turn as the old head: an oval for the skull and face that ends in a clear, firm chin and jaw line; a vertical centre line and a horizontal eye line that follow the roundness of the head; two short strokes for the place of the eyes, one short stroke under the nose, one for the mouth; two separate lines for the neck, narrower than the jaw, open at the top; a loose line for each shoulder. The collar is also only drawn: its outline and its small tie in a few brown lines, with one thin, transparent touch of white. The lines are confident, vary from thin to thick, break off, overlap, and are dark and strong enough to be read from across a room. It is a drawing on a flat panel, not an object: no shading inside the head, no filled shape, no eyes with irises, no hair, no particular person, no letters.",
+    "",
+    "THE FUR below the collar passes gradually from the drawing, through a thin transparent brown underpaint, to the finished fur towards the shoulders.",
+    "",
+    "KEEP everything else of image 1 in exactly the same place, size, colour and paint handling: the outer parts of the fur collar, the dark gown, the gloved hand at the lower right, and the grey-green background near the edges of the picture. The same light from the upper left and the same thin warm varnish lie over the whole picture; the bare priming is no brighter than the linen collar was."
+  ]
+}

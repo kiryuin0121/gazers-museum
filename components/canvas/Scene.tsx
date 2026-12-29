@@ -18,6 +18,7 @@ import GazePlot from "@/components/GazePlot";
 window.location.search.includes("trackbench");
 
 import LoadingScreen from "@/components/LoadingScreen";
+import PortraitControls from "@/components/portrait/PortraitControls";
 import ViewerInput from "@/components/ViewerInput";
 import { DIAG_ON, diag } from "@/lib/diag";
 import { FANCY_FRAME_02, fitFrame } from "@/lib/frameFit";
@@ -382,6 +383,7 @@ export default function Scene() {
       {standing && (
         <TourControls hideArrows={params.clean} requireEntry={!params.clean} />
       )}
+      <PortraitControls hidden={params.clean || !standing} />
     </>
   );
 }

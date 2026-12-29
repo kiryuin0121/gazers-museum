@@ -4,9 +4,9 @@ import { OneEuroFilter } from "./oneEuroFilter";
 import { type DisplayAssumptions, IRIS_DIAMETER_CM } from "./units";
 
 // MediaPipe の本体（wasm、15MB）は CDN から読む。package.json の版と合わせる
-const WASM_BASE =
+export const WASM_BASE =
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm";
-const MODEL_PATH = "/models/face_landmarker.task";
+export const MODEL_PATH = "/models/face_landmarker.task";
 
 // 顔のランドマークの番号（478 点。468〜477 が虹彩）
 const LM = {

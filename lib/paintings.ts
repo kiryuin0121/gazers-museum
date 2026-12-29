@@ -117,6 +117,11 @@ export type Painting = {
   // 眼球の半径 px（目元の画像の座標）。描かれた目の大きさ（目の開きの幅 × 0.41。人の目は開きの幅 約 29mm・眼球の半径 12mm）から決める。
   // 無ければ 1.2cm × pxPerCm（等身大とみなす）
   eyeballRadiusPx?: number;
+  // 虹彩が描かれた位置より下がったとき、上まぶたが付いて下がる割合（来館者の肖像）。
+  // 無ければ、縦の範囲のいちばん下で決まった量だけ下ろす（Painting の lidLink）
+  lidFollow?: number;
+  // 虹彩が、描かれた位置から上下に動いてよい量 px（来館者の肖像）。無ければ、目の開きの中心から Painting の rangeY
+  gazeRangeY?: number;
   eyes: EyeGeometry[];
   base: { file: string; width: number; height: number };
   eyeRegion: {
@@ -126,6 +131,8 @@ export type Painting = {
     rect: NormalizedRect;
   };
   eyeLayers?: EyeLayers;
+  // ひび割れの凹凸の画像。無ければ絵の id から決まる場所（craquelureNormalFile）
+  craquelureNormal?: string;
 };
 
 // 目が動く絵
@@ -140,6 +147,11 @@ export function findPainting(id: string | null): Painting {
 }
 
 // ひび割れの凹凸の法線マップ（tools/paintings/make_craquelure_normal.py が書き出す）
-export function craquelureNormalFile(painting: Painting): string {
-  return `/paintings/${painting.id}/craquelure-normal.webp`;
+export function craquelureNormalFile(
+  painting: Pick<Painting, "id" | "craquelureNormal">,
+): string {
+  return (
+    painting.craquelureNormal ??
+    `/paintings/${painting.id}/craquelure-normal.webp`
+  );
 }

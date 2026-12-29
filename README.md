@@ -17,7 +17,7 @@
 - 公開サイト: https://gazers-museum.vercel.app
 - 手元で動かす場合は [実行環境と手順](#-実行環境と手順) へ
 
-PC とスマートフォンのブラウザで動きます。WebGPU が使えない環境では WebGL2 で描きます。カメラの映像は端末の中で処理し、外部へは送りません。
+PC とスマートフォンのブラウザで動きます。WebGPU が使えない環境では WebGL2 で描きます。鑑賞に使うカメラの映像は端末の中で処理し、外部へは送りません。
 
 ## <img src="./docs/icons/list.svg" width="24" height="24" alt="" /> 目次
 
@@ -80,11 +80,19 @@ PC とスマートフォンのブラウザで動きます。WebGPU が使えな�
 
 展示室は約 10m × 7m で、実際の美術館の寸法と掛け方を基にしました。目が動く 3 枚は、ルーヴルのモナ・リザのように左右の余白を広く取って掛けています。壁紙・台座・巾木は青系でそろえ、金の額縁だけを差し色にしました。部屋は暗めにしてスポットライトで絵を照らし、鑑賞中の作品以外は被写界深度でぼかしています。
 
-入口の敷居をまたぐと、2 枚の人物画とオランダの風景画を掛けた、約 7m × 9m の隣の部屋に出ます。その奥の敷居をまたぐと、元の展示室の入口に戻ります。2 部屋を輪につなぐ通路は無く、隣の部屋の 2 枚目の人物画の前を通るときに、部屋と見る人を一緒に 180° 回しています。敷居がどちらも画面に入らない所なので、切り替わりは見えません。歩く位置と首の向きは途中で回らない一続きの座標で計算し、カメラに置くときだけ部屋の座標に直しています。
+入口の敷居をまたぐと、来館者の肖像の額縁、人物画、オランダの風景画を掛けた、約 7m × 9m の隣の部屋に出ます。その奥の敷居をまたぐと、元の展示室の入口に戻ります。2 部屋を輪につなぐ通路は無く、隣の部屋の 2 枚目の人物画の前を通るときに、部屋と見る人を一緒に 180° 回しています。敷居がどちらも画面に入らない所なので、切り替わりは見えません。歩く位置と首の向きは途中で回らない一続きの座標で計算し、カメラに置くときだけ部屋の座標に直しています。
 
 額縁は、実物の額縁 1 辺分の 3D スキャンを Blender で 4 本に複製して組み、角には元の額縁の角飾りを重ねました。絵の大きさに合わせるときは角を変形させず、間の葉の彫刻の区間を主に伸ばしています。元の 100 万頂点の凹凸は、法線と AO のテクスチャに焼き込みました。
 
 壁紙の柄は 1880 年の壁紙（Cooper Hewitt、CC0）から形だけを取り出したもので、地は艶消し、柄はサテンのように光ります。絵のニスは、正面から左右 30 度ほどの鑑賞する範囲では照り返さず、斜めから見たときだけ弱く光ります。
+
+### 来館者の肖像
+
+隣の部屋の 1 枚目の額縁には、頭部だけが下描きの肖像が掛かっています。その前で写真を 1 枚撮ると、仮装した油絵に描かれ、同じ額縁の中からこちらを目で追います。
+
+画像生成（OpenAI）に描かせるのは頭の周りだけで、衣装と背景は用意した原画のままです。描いた頭部は、顔の点で原画に合わせて継ぎ目なく重ね、細かすぎる写真のような質感を筆の面に置き換えます。本人に似ているかは別のモデルが写真と見比べ、合格しない絵は展示しません。目を動かす量は両目で同じにし、まぶたの影とまつげは虹彩と一緒に動かしません。
+
+写真は同意を得てから OpenAI へ送ります。サーバーには写真も絵も保存せず、出来た絵は来館者のブラウザの中だけに置きます。1 枚ごとに費用が掛かるため、制作の受け付けは設定で有効にしたときだけ動きます（[`services/portrait/README.md`](services/portrait/README.md)）。
 
 ### カメラの動き
 
@@ -151,6 +159,7 @@ MediaPipe の wasm はリポジトリに入れず CDN から読んでいるの�
 | [`components/canvas/ReadyProbe.tsx`](components/canvas/ReadyProbe.tsx) | 事前コンパイルと、準備ができたかの判定 |
 | [`components/canvas/GalleryRoom.tsx`](components/canvas/GalleryRoom.tsx)、[`lib/galleryRoom.ts`](lib/galleryRoom.ts) | 展示室の形と掛け位置 |
 | [`components/canvas/NextRoom.tsx`](components/canvas/NextRoom.tsx)、[`lib/nextRoom.ts`](lib/nextRoom.ts) | 隣の部屋の形と掛け位置、展示室へのつなぎ方 |
+| [`components/portrait/`](components/portrait/)、[`lib/portrait/`](lib/portrait/)、[`lib/server/portrait/`](lib/server/portrait/) | 来館者の肖像の撮影、制作、組み立て（手引きは [`services/portrait/README.md`](services/portrait/README.md)） |
 | [`components/canvas/Painting.tsx`](components/canvas/Painting.tsx)、[`shaders/eyePainting.ts`](shaders/eyePainting.ts) | 目が動く絵 |
 | [`data/paintings/`](data/paintings/) | 絵ごとの目の位置と動かす量 |
 | [`lib/gaze/gazeEngine.ts`](lib/gaze/gazeEngine.ts) | 視線とまばたきの動き |
@@ -193,7 +202,7 @@ bun run start
 | `?debug` | 調整用のパネル（leva）と、見る人の視線が画面に当たる点を出す |
 | `?webgl` | WebGPU を使わず WebGL2 で描く |
 | `?fakecam` | 「カメラで鑑賞する」を選んだとき、カメラの代わりに左右に動くモナ・リザの顔を推論にかける |
-| `?stop=kiritan` | 指定した作品の前から始める（`mona-lisa`、`girl-with-a-pearl-earring`、`kiritan`。`kiritan` が kiryuin0121 の絵） |
+| `?stop=kiritan` | 指定した作品の前から始める（`mona-lisa`、`girl-with-a-pearl-earring`、`kiritan`。`kiritan` が kiryuin0121 の絵。来館者の肖像は `visitor-portrait`） |
 | `?gaze=x,y` | 絵の視線を固定する（`-1`〜`1`。`painted` で描かれた位置） |
 
 `tools/` のスクリプトは、Git の対象外の `assets-src/` にある元画像から素材を作ります。このリポジトリだけでは素材を作り直せませんが、表示に必要な素材はすべて `public/` に入っています。

@@ -77,8 +77,8 @@ export function placeHangings(
     // 目が動く作品の枠は、3 枚で共通の彫刻の額縁（Green Man のスキャン）。モナリザは Scene から受け取る
     const rail = isMonaLisa
       ? monaLisa
-      : hanging.kind === "stop"
-        ? findRailFrame(hanging.id)
+      : hanging.kind === "stop" || hanging.rail
+        ? findRailFrame(hanging.rail ?? hanging.id)
         : null;
     const frameOuter = rail
       ? rail.outerCm

@@ -1,6 +1,12 @@
 import type { StandingView } from "@/components/canvas/StandingViewer";
-import { STOP_ORDER, WALLS, wallRight } from "@/lib/galleryRoom";
+import {
+  STOP_ORDER,
+  VISITOR_FRAME_ID,
+  WALLS,
+  wallRight,
+} from "@/lib/galleryRoom";
 import { type Painting, paintings } from "@/lib/paintings";
+import { costumes } from "@/lib/portrait/costume";
 import type { PlacedHanging } from "@/lib/roomLayout";
 import type { VirtualSpot } from "@/shaders/virtualLight";
 
@@ -15,7 +21,7 @@ export type TourStop = {
   closeDistance: number;
   // 展示室の壁に沿って一周する座標（周長の座標、cm）での絵の中心。隣の部屋の絵は null
   perimeter: number | null;
-  // 目が動かない絵
+  // 材質の中の光だけで照らす絵（本物の灯が無い、隣の部屋の絵）
   still: boolean;
   // 作品を照らすスポットライト
   spot: VirtualSpot;
@@ -119,8 +125,14 @@ export function tourStops(
     // 目が動かない絵は大きさがまちまちなので、額縁が占める高さで決める
     const size = found.hanging.sizeCm;
     const painting = paintings.find((p) => p.id === id);
+    // 顔に寄って見る絵の、顔の中心。来館者の肖像は、絵が出来る前から仮装の原画の目の位置に寄る
+    const faceAt = painting
+      ? faceCenter(painting)
+      : id === VISITOR_FRAME_ID
+        ? [costumes[0].eyesAt.x, costumes[0].eyesAt.y]
+        : null;
     // 縦長の画面でも、目が動かない絵の左右が切れない距離（目が動く絵は顔に寄るので、額縁の左右は切れてよい）
-    const widthDistance = painting
+    const widthDistance = faceAt
       ? 0
       : distanceToFill(found.frameOuter.width / aspect, CLOSE_FRAME_FILL);
     // 絵の中心から、壁の左右の端（部屋の角）までの距離
@@ -135,7 +147,7 @@ export function tourStops(
     );
     const preferred = Math.max(
       120,
-      painting
+      faceAt
         ? Math.hypot(size.width, size.height) * 2.25
         : distanceToFill(found.frameOuter.height, STILL_FRAME_FILL),
       widthDistance,
@@ -155,7 +167,7 @@ export function tourStops(
     const entry = PERIMETER.walls.find((w) => w.wall === found.wall);
     // 顔（描かれた両目の中点）の位置。近寄るとき、見る先を絵の中心から顔へ移す
     // （肖像画を見る人の視線は、目と顔に集まる）。絵の面の上で、見る人から見て右が正。目が動かない絵は絵の中心
-    const [eyeU, eyeV] = painting ? faceCenter(painting) : [0.5, 0.5];
+    const [eyeU, eyeV] = faceAt ?? [0.5, 0.5];
     const right = (eyeU - 0.5) * size.width;
     const up = (0.5 - eyeV) * size.height;
     const face: [number, number, number] = [

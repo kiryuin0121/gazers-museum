@@ -6,18 +6,20 @@ import {
   HANGINGS,
   type Hanging,
   ROOM,
+  VISITOR_FRAME_ID,
   WALL_THICKNESS_CM,
   WALLS,
   type Wall,
 } from "@/lib/galleryRoom";
+import { costumeFiles, costumes } from "@/lib/portrait/costume";
 
-// 入口の向こうの、隣の展示室（風景画と、2 枚の人物画の部屋）。敷居をまたいで入り、奥の敷居をまたぐと展示室の入口へ戻る。
+// 入口の向こうの、隣の展示室（風景画と、来館者の肖像・人物画の部屋）。敷居をまたいで入り、奥の敷居をまたぐと展示室の入口へ戻る。
 //
 //   上から見た図（下が +z）
 //        展示室（モナリザ）
 //     ───── 手前の敷居 ─────
 //     右                    左
-//    [風車]               [白貂を抱く貴婦人]（止まって鑑賞する）
+//    [風車]               [来館者の肖像]（止まって鑑賞する）
 //    [デルフト眺望]
 //    [アーフェルカンプ]   [麦わら帽子の自画像]（止まって鑑賞する）
 //     ───── 奥の敷居 ─────
@@ -80,18 +82,20 @@ export const NEXT_ROOM_WALLS: Wall[] = (() => {
 
 export const NEXT_ROOM_HANGINGS: Hanging[] = [
   // 止まって鑑賞する 2 枚の人物画。同じ壁に並べ、手前の敷居から奥の敷居へ、壁に沿って順に見る。
-  // 1 枚目の貴婦人は、2 枚目の方を向いている
+  // 1 枚目は来館者の肖像の枠。頭部が下描きのままの絵を掛けておき、来館者の絵が出来たら入れ替える（components/canvas/NextRoom.tsx）
   {
     ...dummy(
-      "lady-with-an-ermine",
+      VISITOR_FRAME_ID,
       "left",
       -STOP_ALONG_CM,
-      "白貂を抱く貴婦人",
-      "レオナルド・ダ・ヴィンチ",
-      40.3,
-      54.8,
+      costumes[0].title,
+      "",
+      costumes[0].physicalSizeCm.width,
+      costumes[0].physicalSizeCm.height,
       "giltNarrow",
     ),
+    image: costumeFiles(costumes[0].id).unfinished,
+    rail: costumes[0].frame,
     centerHeight: EYE_LINE_CM,
     light: 1.35,
   },

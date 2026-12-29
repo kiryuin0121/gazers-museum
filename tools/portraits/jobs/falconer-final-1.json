@@ -1,0 +1,33 @@
+{
+  "label": "鷹匠の本描き 1",
+  "out": "assets-src/portraits/falconer/final-1.png",
+  "size": "2048x2560",
+  "quality": "max",
+  "images": [
+    "assets-src/portraits/falconer/draft-1.png",
+    "assets-src/portraits/references/holbein-cheseman.jpg"
+  ],
+  "prompt": [
+    "INPUTS",
+    "Image 1: the chosen composition. Keep its pose, proportions, clothing, light direction and light-dark pattern. Move the whole figure down slightly so that the empty background above the hair is one eighth of the panel height. Repaint every surface and detail.",
+    "Image 2: a finished oil painting on oak panel from 1533. Match how its skin, fur, linen, feathers and background are painted. Do not copy its person, pose, background colour or lettering.",
+    "",
+    "SCENE",
+    "An oil portrait on a smooth oak panel, painted in the 1530s with complete seriousness. A falconer, about to unhood the bird before releasing it, has just noticed the viewer.",
+    "",
+    "SUBJECT",
+    "A fictional adult of about thirty with a plain, calm face and bare head, unsmiling, lips closed, looking straight at the viewer with both irises centred. The dark hair is short and ends at the middle of the ears, so both ears, the whole outline of the neck and the upper edge of the linen collar are visible against the plain background.",
+    "",
+    "FALCON AND HANDS",
+    "The dark red leather hood covers the falcon's whole head down to the beak: no eye and no bare skin around the eye is visible. Its leather has a dull, worn surface. The falcon's two separate feet stand side by side on the fist, each with three front toes gripping the glove. A short thin leather strap is tied around each leg; both straps run straight down between the thumb and the forefinger into the closed fist, and their two thin ends hang out below the little finger. The fist shows four folded fingers and the thumb. The falconry gauntlet is one glove with one wide cuff, and the dark gown sleeve goes into that cuff. The other gloved hand pinches the short leather plume on top of the hood between the tip of the thumb and the tip of the forefinger; the other three fingers are loosely curled and separately visible.",
+    "",
+    "COSTUME",
+    "A white linen shirt with a low, plain standing collar closed at the throat with one small tie. Over it a black-brown wool doublet with a row of small buttons. Over that a heavy dark brown wool gown with a wide collar of brown marten fur lying low and flat on the shoulders. No bare skin except the head and neck.",
+    "",
+    "PAINTING",
+    "Thin translucent glazes over a warm ground on a smooth panel. The skin is built from soft, continuous transitions of thin paint, with no pores, grain or fine white strokes. The fur is painted first as large soft masses of light and dark, with only a few separate hairs along its edges. Background and gown are smooth and even, with no canvas weave. Plain grey-green background of middle value, slightly lighter behind the shadowed side of the figure, with no objects in it. One window light from the upper left. Aged amber varnish, edges a little darker. A few very fine dark age cracks, hardly visible.",
+    "",
+    "CONSTRAINTS",
+    "Every object is painted by the same hand under the same light. One person, two hands. No hat, no jewellery, no text, signature, border or frame."
+  ]
+}

@@ -3,7 +3,14 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useControls } from "leva";
 import { useEffect, useMemo, useRef } from "react";
-import { normalWorld, texture } from "three/tsl";
+import {
+  luminance,
+  mix,
+  normalWorld,
+  smoothstep,
+  texture,
+  vec3,
+} from "three/tsl";
 import {
   type Mesh,
   NoColorSpace,
@@ -11,6 +18,8 @@ import {
   PMREMGenerator,
   SRGBColorSpace,
   type Texture,
+  type TextureNode,
+  type UniformNode,
   Vector3,
   type WebGPURenderer,
 } from "three/webgpu";
@@ -35,7 +44,7 @@ import {
 import { useDebugStore } from "@/stores/debug";
 import { useViewerStore, type Vec3 } from "@/stores/viewer";
 
-function prepareColorTexture(texture: Texture) {
+export function prepareColorTexture(texture: Texture) {
   texture.colorSpace = SRGBColorSpace;
   // 斜めから見たときに、筆致やひび割れがぼやけないように
   texture.anisotropy = 8;
@@ -81,7 +90,10 @@ type FrameLip = {
 } | null;
 
 // 絵の表面（ニスの艶、ひび割れの凹凸、板の反り）。目が動く絵と止まった絵で共通
-function usePaintingFinish(painting: PaintingData, frameLip: FrameLip) {
+function usePaintingFinish(
+  painting: Pick<PaintingData, "id" | "physicalSizeCm" | "craquelureNormal">,
+  frameLip: FrameLip,
+) {
   const craquelureMap = useDecodedTexture(
     craquelureNormalFile(painting),
     (texture) => {
@@ -143,6 +155,16 @@ function paintingEmissive(
     : finish.sheenNode;
 }
 
+// 色の境目のやわらかさ（順番の値の幅）
+const DISSOLVE_EDGE = 0.22;
+// 下塗りの色（線形）と、下地を覆う割合、塗り終わる時点（amount）
+const UNDERPAINT = {
+  dark: [0.022, 0.011, 0.005],
+  light: [0.42, 0.225, 0.095],
+  cover: 0.97,
+  until: 0.4,
+} as const;
+
 // 目の動かない、同じ見た目の絵（2026-12-11）。目元の層と、いちばん重い目元のシェーダーを読み込みの待ちから外すため、
 // 展示室はまずこの絵で出し、目が動く絵（Painting）は裏で読んでコンパイルしてから入れ替える（HungPicture の EyePaintingSlot）。
 // 目元の外は目が動く絵と同じ色（eyePainting.ts の base）、目元は描かれたままの元の絵
@@ -151,25 +173,82 @@ export function StillPainting({
   frameLip = null,
   spot = null,
   visible = true,
+  dissolve = null,
 }: {
-  painting: PaintingData;
+  // 仕上がった絵のすぐ手前に重ねて、色の順番に消していく絵（来館者の肖像の下描き）。
+  // order: 消える順番の画像（黒が先）。amount: 0 = すべて見える、1 = すべて消えた。
+  // finished: 仕上がった絵。色が入る前に、その明暗だけを、下地の見える範囲（bare）に茶色で下塗りする
+  dissolve?: {
+    order: string;
+    bare: string;
+    amount: UniformNode<"float", number>;
+    finished: TextureNode;
+  } | null;
+  painting: Pick<
+    PaintingData,
+    "id" | "base" | "physicalSizeCm" | "craquelureNormal"
+  >;
   frameLip?: FrameLip;
   spot?: SpotUniforms | null;
   visible?: boolean;
 }) {
   const baseMap = useDecodedTexture(painting.base.file, prepareColorTexture);
   const finish = usePaintingFinish(painting, frameLip);
-  const colorNode = useMemo(
-    () => texture(baseMap).rgb as unknown as Node<"vec3">,
-    [baseMap],
+  const bareMap = useDecodedTexture(
+    dissolve?.bare ?? painting.base.file,
+    dissolve ? prepareLayerTexture : prepareColorTexture,
   );
+  const colorNode = useMemo(() => {
+    const painted = texture(baseMap).rgb as unknown as Node<"vec3">;
+    if (!dissolve) return painted;
+    // 仕上がりの明暗を、焦げ茶から黄土までの 1 色で描く。下地と下描きの線も、うっすら透ける
+    const light = luminance(dissolve.finished.rgb)
+      .sqrt()
+      .sub(0.08)
+      .div(0.6)
+      .clamp(0, 1);
+    const wash = mix(
+      vec3(...UNDERPAINT.dark),
+      vec3(...UNDERPAINT.light),
+      light,
+    );
+    // 暗い所（髪、目、影）から先に濃くする
+    const laid = smoothstep(
+      0,
+      1,
+      dissolve.amount.div(UNDERPAINT.until).mul(1.7).sub(light.mul(0.7)),
+    );
+    return mix(
+      painted,
+      wash,
+      laid.mul(UNDERPAINT.cover).mul(texture(bareMap).r),
+    );
+  }, [baseMap, bareMap, dissolve]);
   const emissive = useMemo(
     () => paintingEmissive(spot, finish, colorNode),
     [spot, finish, colorNode],
   );
+  // 順番の画像が無い絵では、絵そのものを読んでおく（同じ画像なので、余分な読み込みは無い）
+  const orderMap = useDecodedTexture(
+    dissolve?.order ?? painting.base.file,
+    dissolve ? prepareLayerTexture : prepareColorTexture,
+  );
+  const opacity = useMemo(() => {
+    if (!dissolve) return null;
+    const passed = dissolve.amount.mul(1 + DISSOLVE_EDGE);
+    return smoothstep(
+      passed.sub(DISSOLVE_EDGE),
+      passed,
+      texture(orderMap).r.add(0.001),
+    );
+  }, [dissolve, orderMap]);
   const { width, height } = painting.physicalSizeCm;
   return (
-    <mesh receiveShadow visible={visible}>
+    <mesh
+      receiveShadow
+      visible={visible}
+      position={[0, 0, dissolve ? 0.05 : 0]}
+    >
       <planeGeometry args={[width, height]} />
       <meshPhysicalNodeMaterial
         colorNode={colorNode.mul(finish.lipShade)}
@@ -179,6 +258,7 @@ export function StillPainting({
         clearcoat={1}
         clearcoatRoughnessNode={finish.clearcoatRoughnessNode}
         clearcoatNormalNode={finish.clearcoatNormalNode}
+        {...(opacity ? { opacityNode: opacity, transparent: true } : {})}
       />
     </mesh>
   );
@@ -435,7 +515,7 @@ export default function Painting({
     const output = gaze.update(clock.elapsedTime, viewer, eyesOnScreen, {
       k: gazeK ?? settings.k,
       faceScan: settings.faceScan,
-      blink: settings.blink,
+      blink: settings.blink && tourRuntime.revealing !== stopId,
       eyeRadiusPx:
         painting.eyeballRadiusPx ?? EYEBALL_RADIUS_CM * painting.pxPerCm,
       tuning,
@@ -453,11 +533,18 @@ export default function Painting({
       const { iris } = painting.eyes[i];
       return { x: iris.x + restShift.x, y: iris.y + restShift.y };
     };
+    const verticalRange = (i: number) => {
+      const { iris, opening } = painting.eyes[i];
+      const [middle, reach] =
+        painting.gazeRangeY === undefined
+          ? [opening.y, settings.rangeY]
+          : [iris.y, painting.gazeRangeY];
+      return { middle, reach, min: middle - reach, max: middle + reach };
+    };
     const shared = (axis: "x" | "y") => {
       // 目ごとの「その向きに動ける量」に対する、求めるずれの割合の最大
       let ratio = 0;
       wanted.forEach((w, i) => {
-        const { opening } = painting.eyes[i];
         const rest = restOf(i);
         const v = w[axis];
         if (v === 0) return;
@@ -468,8 +555,8 @@ export default function Painting({
         } else {
           room =
             v < 0
-              ? rest.y - (opening.y - settings.rangeY)
-              : opening.y + settings.rangeY - rest.y;
+              ? rest.y - verticalRange(i).min
+              : verticalRange(i).max - rest.y;
         }
         ratio = Math.max(ratio, Math.abs(v) / Math.max(room, 1));
       });
@@ -481,6 +568,7 @@ export default function Painting({
       const { iris, opening } = painting.eyes[i];
       const range = horizontalRange(painting.eyes[i], settings.rangeScale);
       const rest = restOf(i);
+      const vertical = verticalRange(i);
       let targetX = rest.x + wanted[i].x * scaleX;
       let targetY = rest.y + wanted[i].y * scaleY;
       if (fixedGaze === "painted") {
@@ -495,13 +583,10 @@ export default function Painting({
           opening.x +
           fixedGaze.x *
             (fixedGaze.x < 0 ? opening.x - range.minX : range.maxX - opening.x);
-        targetY = opening.y + fixedGaze.y * settings.rangeY;
+        targetY = vertical.middle + fixedGaze.y * vertical.reach;
       }
       targetX = Math.min(range.maxX, Math.max(range.minX, targetX));
-      targetY = Math.min(
-        opening.y + settings.rangeY,
-        Math.max(opening.y - settings.rangeY, targetY),
-      );
+      targetY = Math.min(vertical.max, Math.max(vertical.min, targetY));
       const x = targetX - iris.x;
       const y = targetY - iris.y;
       surface.uniforms.offsets[i].value.set(x, y);
@@ -512,7 +597,10 @@ export default function Painting({
           : 0;
       const blinkOpen = fixedLid ?? (fixedGaze ? 1 : output.lidOpen);
       surface.uniforms.lidDrop[i].value =
-        (1 - blinkOpen) * maxDrops[i] + settings.lidLink * down;
+        (1 - blinkOpen) * maxDrops[i] +
+        (painting.lidFollow === undefined
+          ? settings.lidLink * down
+          : painting.lidFollow * Math.max(0, y) * blinkOpen);
       return { x, y };
     });
     surface.uniforms.lidShadow.value = settings.lidShadow;

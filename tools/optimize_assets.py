@@ -40,6 +40,7 @@ GLBS = [
     "models/green-man/frame-mona-lisa.glb",
     "models/green-man/frame-girl-with-a-pearl-earring.glb",
     "models/green-man/frame-kiritan.glb",
+    "models/green-man/frame-portrait-4x5.glb",
 ]
 
 # 量子化の精度。UV は 4096px の焼き込みを読むので、既定の 12bit（1/4096）では 1 画素ずれうる。16bit にする

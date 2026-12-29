@@ -9,7 +9,12 @@ import type {
   MeshStandardNodeMaterial,
   Texture,
 } from "three/webgpu";
-import { FLOOR_Y, ROOM, type WallId } from "@/lib/galleryRoom";
+import {
+  FLOOR_Y,
+  ROOM,
+  VISITOR_FRAME_ID,
+  type WallId,
+} from "@/lib/galleryRoom";
 import type { GalleryVariant } from "@/lib/galleryVariants";
 import {
   ECHO_HANGINGS,
@@ -20,6 +25,7 @@ import {
   TURN_CENTER_Z,
 } from "@/lib/nextRoom";
 import { findPainting } from "@/lib/paintings";
+import { costumeFiles, costumes } from "@/lib/portrait/costume";
 import { findRailFrame } from "@/lib/railFrames";
 import { type MonaLisaFrame, placeHangings } from "@/lib/roomLayout";
 import { placeSconces } from "@/lib/sconces";
@@ -34,6 +40,7 @@ import {
   type WallPools,
 } from "@/shaders/oakFloor";
 import { spotUniforms, turnSpotUniforms } from "@/shaders/virtualLight";
+import { usePortraitStore } from "@/stores/portrait";
 import HungPicture, { AfterReady } from "./HungPicture";
 import { StillPainting } from "./Painting";
 import RailFrame from "./RailFrame";
@@ -79,6 +86,25 @@ export function NextRoom({
   environment,
 }: RoomProps & { activeStop: string; environment: Texture }) {
   const room = useRef<Group>(null);
+  // 来館者の肖像（出来るまでは null で、頭部が下描きの絵を見せる）
+  const visitor = usePortraitStore((state) => state.hung);
+  const reveal = useMemo(() => {
+    const costume =
+      costumes.find(({ id }) => id === visitor?.costumeId) ?? costumes[0];
+    const files = costumeFiles(costume.id);
+    const { width, height } = costume.size;
+    return {
+      slow: visitor?.fresh ?? true,
+      order: files.reveal,
+      bare: files.bare,
+      painting: {
+        id: costume.id,
+        base: { file: files.unfinished, width, height },
+        physicalSizeCm: costume.physicalSizeCm,
+        craquelureNormal: files.craquelure,
+      },
+    };
+  }, [visitor]);
   const placed = useMemo(
     () =>
       placeHangings(variant, monaLisa, {
@@ -205,6 +231,10 @@ export function NextRoom({
               hanging={p.hanging}
               spot={spots[i]}
               deferImage={p.hanging.id !== activeStop}
+              rail={p.rail}
+              {...(p.hanging.id === VISITOR_FRAME_ID
+                ? { eyePainting: visitor?.painting ?? null, reveal }
+                : {})}
             />
           </WallMounted>
         ))}
