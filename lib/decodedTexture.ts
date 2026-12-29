@@ -1,6 +1,7 @@
-import { useLoader, useThree } from "@react-three/fiber";
+import { type RootState, useLoader, useThree } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { ImageBitmapLoader, Texture, TextureLoader } from "three";
+import { loadWithRetry } from "@/lib/loadRetry";
 
 // 画像を別のスレッドで展開（デコード）してから渡すテクスチャの読み込み。
 // <img> のままだと、ブラウザは GPU へ送る瞬間（copyExternalImageToTexture）に展開し、
@@ -16,8 +17,16 @@ class DecodedTextureLoader extends TextureLoader {
     onProgress?: (event: ProgressEvent) => void,
     onError?: (error: unknown) => void,
   ): Texture<HTMLImageElement> {
-    if (!this.bitmap) return super.load(url, onLoad, onProgress, onError);
+    if (!this.bitmap) {
+      let first: Texture<HTMLImageElement> | undefined;
+      loadWithRetry((fail) => {
+        const texture = super.load(url, onLoad, onProgress, fail);
+        first ??= texture;
+      }, onError);
+      return first as unknown as Texture<HTMLImageElement>;
+    }
     const texture = new Texture<HTMLImageElement>();
+    releaseAfterUpload(texture);
     const loader = new ImageBitmapLoader(this.manager);
     // <img> と同じ結果にする: アルファは乗算しない、色の変換はブラウザの既定
     loader.setOptions({
@@ -27,18 +36,61 @@ class DecodedTextureLoader extends TextureLoader {
     });
     loader.setCrossOrigin(this.crossOrigin);
     loader.setPath(this.path);
-    loader.load(
-      url,
-      (bitmap) => {
-        texture.image = bitmap as unknown as HTMLImageElement;
-        texture.needsUpdate = true;
-        onLoad?.(texture);
-      },
-      onProgress,
+    loadWithRetry(
+      (fail) =>
+        loader.load(
+          url,
+          (bitmap) => {
+            texture.image = bitmap as unknown as HTMLImageElement;
+            texture.needsUpdate = true;
+            onLoad?.(texture);
+          },
+          onProgress,
+          fail,
+        ),
       onError,
     );
     return texture;
   }
+}
+
+// GPU へ送り終えたら、展開した画像（幅 × 高さ × 4 バイト）を手放す。
+// 持ち続けると、GPU の分とは別に全部の絵で約 350MB になり、メモリの少ないスマホを圧迫する（2026-12-29）。
+// 大きさだけは残す（three が読む）。中身はもう無いので、送り直しはしない（dataReady）
+export function releaseAfterUpload(texture: Texture) {
+  texture.onUpdate = () => {
+    const image: unknown = texture.image;
+    if (typeof ImageBitmap === "undefined" || !(image instanceof ImageBitmap))
+      return;
+    const { width, height } = image;
+    texture.source.data = { width, height };
+    texture.source.dataReady = false;
+    image.close();
+  };
+}
+
+type Renderer = RootState["gl"];
+
+// WebGPU のときだけ ImageBitmap で読む
+function setup(gl: Renderer) {
+  const webgpu = Boolean(
+    (gl as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend
+      ?.isWebGPUBackend,
+  );
+  return (loader: unknown) => {
+    (loader as DecodedTextureLoader).bitmap = webgpu;
+  };
+}
+
+// 先に読み始める（待たない）。input は、使う側と同じ組で渡す
+export function preloadDecodedTexture(gl: Renderer, input: string | string[]) {
+  useLoader.preload(DecodedTextureLoader, input, setup(gl));
+}
+
+// 読み終わるまで待つだけ（GPU へは送らない）
+export function useLoadedTextures(input: string | string[]) {
+  const gl = useThree((state) => state.gl);
+  return useLoader(DecodedTextureLoader, input, setup(gl));
 }
 
 // drei の useTexture と同じ使い方（1 枚・配列・名前付き）。読み込んだら GPU へ先に送っておく
@@ -56,17 +108,7 @@ export function useDecodedTexture<T extends Input>(
   const gl = useThree((state) => state.gl);
   const keyed = typeof input === "object" && !Array.isArray(input);
   const urls = keyed ? Object.values(input) : input;
-  const webgpu = Boolean(
-    (gl as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend
-      ?.isWebGPUBackend,
-  );
-  const loaded = useLoader(
-    DecodedTextureLoader,
-    urls as string | string[],
-    (loader) => {
-      (loader as DecodedTextureLoader).bitmap = webgpu;
-    },
-  );
+  const loaded = useLoadedTextures(urls as string | string[]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: 中身は loaded で決まる（input は毎回新しい物）
   const textures = useMemo(() => {
     if (!keyed) return loaded;

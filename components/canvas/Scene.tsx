@@ -23,7 +23,7 @@ import { DIAG_ON, diag } from "@/lib/diag";
 import { FANCY_FRAME_02, fitFrame } from "@/lib/frameFit";
 import { findGalleryVariant, galleryVariants } from "@/lib/galleryVariants";
 import { NEXT_ROOM_HANGINGS, NEXT_ROOM_WALLS } from "@/lib/nextRoom";
-import { findPainting } from "@/lib/paintings";
+import { craquelureNormalFile, findPainting } from "@/lib/paintings";
 import { type CameraOrbit, type Params, readParams } from "@/lib/params";
 import { PERF_ON } from "@/lib/perfProbe";
 import { findRailFrame } from "@/lib/railFrames";
@@ -40,11 +40,13 @@ import AdaptiveResolution from "./AdaptiveResolution";
 import DebugHud from "./DebugHud";
 import Effects from "./Effects";
 import Frame from "./Frame";
-import GalleryRoom from "./GalleryRoom";
+import GalleryRoom, { WALL_TEXTURE_FILES } from "./GalleryRoom";
 import { DeferredEyePainting } from "./HungPicture";
-import RailFrame from "./RailFrame";
+import InitialAssets from "./InitialAssets";
+import RailFrame, { RAIL_TEXTURE_FILES } from "./RailFrame";
 import ReadyProbe from "./ReadyProbe";
-import { CEILING_COLOR } from "./RoomParts";
+import { CEILING_COLOR, FLOOR_TEXTURE_FILES } from "./RoomParts";
+import { SCONCE_MODEL_URL } from "./Sconces";
 import TourCamera from "./TourCamera";
 
 declare module "@react-three/fiber" {
@@ -226,6 +228,27 @@ export default function Scene() {
     if (!outer) throw new Error(`${found.id} が展示室にありません`);
     return { ...found, outer };
   }, [stops, initialStop, placed]);
+  // 展示室が出る前に要る素材（InitialAssets）。絵は、最初に立つ作品と、展示室の同じ壁の物（GalleryRoom の deferImage）
+  const initialAssets = useMemo(() => {
+    const active = placed.find((p) => p.hanging.id === stop.id);
+    const inGallery = !NEXT_ROOM_HANGINGS.some((h) => h.id === stop.id);
+    const hung = placed.filter(
+      (p) =>
+        p.hanging.id !== "mona-lisa" &&
+        (p === active || (inGallery && p.wall === active?.wall)),
+    );
+    return {
+      images: [
+        WALL_TEXTURE_FILES,
+        FLOOR_TEXTURE_FILES,
+        painting.base.file,
+        craquelureNormalFile(painting),
+        ...(railFrame ? [RAIL_TEXTURE_FILES] : []),
+        ...hung.flatMap((p) => (p.hanging.image ? [p.hanging.image] : [])),
+      ],
+      models: [SCONCE_MODEL_URL, ...(railFrame ? [railFrame.file] : [])],
+    };
+  }, [placed, stop.id, painting, railFrame]);
   const lookAt = useMemo(() => {
     if (params.pose) return params.pose.at;
     const [x, y] = params.cam?.lookAtCm ?? [0, 0];
@@ -317,29 +340,31 @@ export default function Scene() {
           />
         )}
         <Suspense fallback={null}>
-          <GalleryRoom
-            variant={variant}
-            monaLisa={monaLisaFrame}
-            monaLisaLip={frameLip}
-            activeStop={stop.id}
-          />
-          {railFrame ? (
-            <RailFrame meta={railFrame} spot={monaLisaSpot} />
-          ) : (
-            <Frame fit={fit} showGoldMask={params.goldMask} />
-          )}
-          <DeferredEyePainting
-            painting={painting}
-            fixedLid={params.lid}
-            fixedGaze={params.gaze}
-            spot={monaLisaSpot}
-            stopId="mona-lisa"
-            frameLip={frameLip}
-            eager={
-              params.lid != null || params.gaze != null || frameLip === null
-            }
-          />
-          <ReadyProbe />
+          <InitialAssets {...initialAssets}>
+            <GalleryRoom
+              variant={variant}
+              monaLisa={monaLisaFrame}
+              monaLisaLip={frameLip}
+              activeStop={stop.id}
+            />
+            {railFrame ? (
+              <RailFrame meta={railFrame} spot={monaLisaSpot} />
+            ) : (
+              <Frame fit={fit} showGoldMask={params.goldMask} />
+            )}
+            <DeferredEyePainting
+              painting={painting}
+              fixedLid={params.lid}
+              fixedGaze={params.gaze}
+              spot={monaLisaSpot}
+              stopId="mona-lisa"
+              frameLip={frameLip}
+              eager={
+                params.lid != null || params.gaze != null || frameLip === null
+              }
+            />
+            <ReadyProbe />
+          </InitialAssets>
         </Suspense>
         {/* 批評用の撮影では、絵を中心に回り込むカメラ */}
         {!standing && (

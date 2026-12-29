@@ -298,14 +298,16 @@ export function StopBay({
   );
 }
 
+export const FLOOR_TEXTURE_FILES = [
+  "/textures/floor/color.webp",
+  "/textures/floor/wood.webp",
+  "/textures/floor/normal.webp",
+];
+
 // 床の板の素材。部屋と隣の部屋で共有する
 export function useFloorTextures(): OakTextures {
   const [color, wood, normal] = useDecodedTexture(
-    [
-      "/textures/floor/color.webp",
-      "/textures/floor/wood.webp",
-      "/textures/floor/normal.webp",
-    ],
+    FLOOR_TEXTURE_FILES,
     (textures) => {
       (textures as Texture[]).forEach((texture, i) => {
         texture.wrapS = RepeatWrapping;

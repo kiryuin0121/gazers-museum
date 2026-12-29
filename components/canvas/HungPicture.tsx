@@ -2,6 +2,7 @@
 
 import { useThree } from "@react-three/fiber";
 import {
+  Component,
   type ReactNode,
   Suspense,
   useEffect,
@@ -180,7 +181,33 @@ export default function HungPicture({
 export function AfterReady({ children }: { children: ReactNode }) {
   const ready = useExhibitStore((state) => state.ready);
   if (!ready) return null;
-  return <Suspense fallback={null}>{children}</Suspense>;
+  return (
+    <LoadBoundary>
+      <Suspense fallback={null}>{children}</Suspense>
+    </LoadBoundary>
+  );
+}
+
+// 後から読む素材が（やり直しても）読めなかったとき、その物だけを出さずに鑑賞を続ける（2026-12-29）。
+// ここで受けないと、絵 1 枚の失敗で画面の全体がエラーの表示に変わる
+class LoadBoundary extends Component<
+  { children: ReactNode; onFail?: () => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error("後から読む素材を出せませんでした", error);
+    this.props.onFail?.();
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
 }
 
 // 鑑賞を始める作品（モナリザ。Scene が置く）の絵（2026-12-11）。展示室はまず目の動かない同じ見た目の絵で出し、
@@ -257,9 +284,14 @@ export function EyePaintingSlot(props: EyePaintingSlotProps) {
   );
   if (waiting) return null;
   return (
-    <Suspense fallback={null}>
-      <EyePaintingLoader {...props} />
-    </Suspense>
+    // 失敗したら止まった画像のまま、次の作品の読み込みへ進む
+    <LoadBoundary
+      onFail={() => useExhibitStore.getState().markEyesShown(props.painting.id)}
+    >
+      <Suspense fallback={null}>
+        <EyePaintingLoader {...props} />
+      </Suspense>
+    </LoadBoundary>
   );
 }
 
