@@ -1,227 +1,433 @@
-import { Vector3 } from "three/webgpu";
-import { mod, smoothstep, wrapAngle } from "./motion";
+import type { Vector3 } from "three/webgpu";
+import { BACK_WALL_Z, DOORWAY, ROOM, WALLS } from "@/lib/galleryRoom";
+import {
+  FAR_SILL_Z,
+  NEAR_SILL_Z,
+  NEXT_ROOM,
+  NEXT_ROOM_START_Z,
+} from "@/lib/nextRoom";
+import { type Curve, type P, solveCurve } from "./curve";
+import { mod, wrapAngle } from "./motion";
 import type { TourPath } from "./path";
+import { PERIMETER, type TourStop } from "./stops";
 
-// 今いる所から行く先の作品の前までの、1 本のなめらかな線。歩き出すときと、途中で行く先を変えたときに引く。
-// - 展示室の中: 一周の道筋（lib/tour/path.ts）を下敷きに、壁に沿って歩く
-// - 敷居をまたぐ: 今いる所から敷居へ、敷居から行く先へ、まっすぐ向かう。間にある作品の前には寄らない
-// 以前は、一周の道筋の上をいつも歩き、立っていた所とのずれを歩きながら溶かしていた。近くへ引き返すときに
-// ずれを短い距離で溶かして急に速まり、敷居へは壁に沿ってふくらんでから向かっていた
+// 今いる所から行く先の作品の前までの、1 本の線。歩き出すときと、途中で行く先を変えたときに引く。
+// 立っている向きから踏み出し、壁の絵の前を通りながら向きを変え、作品の前へ曲がり込んで着く（lib/tour/curve.ts）
 
-// 点の間隔（cm）
-const STEP_CM = 5;
-// 立っていた所から道筋へ寄っていく距離（cm）: 最短と、離れている距離に対する倍率
-const JOIN_MIN_CM = 180;
-const JOIN_PER_OFFSET = 3.2;
-// 線をならす回数。隣の点の平均へ半分寄せる操作を繰り返す（√(回数 ÷ 2) × 間隔 が、ならす幅の標準偏差）
-const SMOOTH_ITERATIONS = 800;
-// 展示室の中で、道筋から、行く先へのまっすぐな線へ寄せる割合
-const CUT_ACROSS = 0.45;
-// 敷居は真ん中を通る。線をならして片側へ寄った分を、前後のこの幅（cm）で戻す
-const CENTERING_CM = 150;
-// 曲がるときの横向きの加速の上限と、曲がりの手前で速さを落とす強さ（cm/s²）
-const LATERAL_ACCEL = 74;
+const rad = Math.PI / 180;
+// 壁に掛かった絵を見ながら歩ける、壁からの距離（cm）と、毎回の違い（±）
+const WALL_WALK_CM = 180;
+const WALL_WALK_JITTER_CM = 22;
+// 壁沿いの線に沿う強さ。0 だと部屋を斜めに横切り、大きいと角を直角に回る
+const FOLLOW = 0.6;
+// 部屋の角で、壁沿いの線から、まっすぐ結んだ線のほうへ寄せる割合: 作品から作品へと、敷居との間
+const CUT_CORNER = 0.1;
+const CUT_TO_DOOR = 0.7;
+// 角を回って壁沿いに進むのは、行く先までの壁の長さが部屋の一周のこの割合まで。それより遠ければ部屋を横切る
+const ALONG_WALLS = 0.42;
+// 絵の前に立った所から踏み出す向き（立っている向きから。ラジアン）と、外れてよい幅
+const FIRST_STEP = 78 * rad;
+const FIRST_STEP_SLACK = 20 * rad;
+// 歩いている向きから引き直すときに、外れてよい幅
+const MOVING_SLACK = 2 * rad;
+// 着くときに、作品の正面から外れてよい幅。残りは、足を止める間に向き直る
+const ARRIVE_SLACK = 42 * rad;
+// 行く先がこれより近ければ、曲がらずに寄る（cm）
+const STEP_OVER_CM = 100;
+// 壁と柱から離れて歩く距離（cm）
+const WALL_CLEAR_CM = 85;
+const JAMB_CLEAR_CM = 42;
+// 戸口のある壁から離れて歩く距離（cm）と、柱から離れるにつれてそこまで広げる割合。壁に沿って戸口へ入ると、
+// 手前の絵と柱が画面をふさぎ、くぐりながら大きく曲がることになる
+const SILL_WALL_CLEAR_CM = 160;
+// 隣の部屋では、戸口の脇に大きな風景画があるので、もう少し離れる（cm）
+const SILL_WALL_CLEAR_NEXT_CM = 170;
+const CLEAR_SLOPE = 1.4;
+const CLEAR_SLOPE_NEXT = 1.5;
+// ほぼ真後ろへ向かうときだけ、右回りと左回りの両方を比べる（ラジアン）。近い側があるのに遠回りに回ると、
+// 部屋を見せるためにカメラを回しているように見える
+const EITHER_WAY = 165 * rad;
+const EITHER_WAY_MOVING = 90 * rad;
+// 着いて作品を向くまでに体が回る角度を、線の無理（Curve の cost）に足す重み（1 ラジアンあたり）。
+// 短い線でも、部屋を一周して見せる回り方は選ばない
+const TURN_COST = 20;
+// 歩きながら引き返すときに、見ながら来た壁の側を選びやすくする角度（ラジアン）と、線の無理の重み
+const BACK_BY_WALL = 40 * rad;
+const BACK_COST = 0.5;
+// 線の無理がこれより大きければ、別の線も引いて比べる
+const HARD = 40;
+// 歩く速さは、曲がりの半径がこれより小さいと、その 1/3 乗に従って落ちる（人の歩行の実測に従う）
+const EASY_RADIUS_CM = 130;
+// 普段の歩く速さ（cm/s）
+export const WALK_SPEED = 80;
+// 曲がりの手前で速さを落とす強さ（cm/s²）
 const SLOWING = 32;
 
 export type Route = {
   // 線の長さ（cm）
   length: number;
-  // またぐ敷居: 始めからの位置（cm）と、一周の道筋の上の弧長
+  // すぐそこへ、曲がらずに寄るだけの線か（横や後ろ向きに寄ることもあるので、頭は進む向きを見ない）
+  short: boolean;
+  // またぐ敷居: 始めからの位置（cm）と、一周の目盛りの弧長
   sills: { d: number; s: number }[];
-  // 始めから d cm の所で、曲がりきれる速さの上限（cm/s）。先の急な曲がりの手前から下がる
+  // 始めから d cm の所の、無理なく歩ける速さ（普段の速さに対する割合）
   paceAt(d: number): number;
-  // 始めから d cm の所。始めより前と、終わりより先は、まっすぐ延ばす。一周の道筋の上の位置（弧長）を返す
-  at(d: number, point: Vector3, tangent?: Vector3): number;
+  // 始めから d cm の所の、曲がりの強さ（1/cm）と進む向き（途切れずに続く角度）
+  bendAt(d: number): number;
+  yawAt(d: number): number;
+  // 始めから d cm の所の点を point に入れ、一周の目盛りの弧長を返す
+  at(d: number, point: Vector3): number;
 };
+
+type RouteStart = {
+  // 今いる所（一続きの座標）と、その弧長
+  point: P;
+  s: number;
+  // 立っている向き。歩いているときは進む向きと、曲がりの強さ
+  yaw: number;
+  bend: number | null;
+  moving: boolean;
+};
+
+const FRONT_Z = BACK_WALL_Z + ROOM.depth;
+
+// 近すぎる分が most（cm）を超えたら、強く押し返す（肩が当たる。敷居の中で行き先を続けて変えたときに起きる）
+const PRESS = 5;
+const pressed = (close: number, most: number) =>
+  close + PRESS * Math.max(0, close - most);
+
+// 一続きの座標の点が、壁や敷居の柱に近すぎる分（cm）
+function tooClose(x: number, z: number): number {
+  const side = Math.abs(x);
+  const toSill = Math.min(Math.abs(z - NEAR_SILL_Z), Math.abs(z - FAR_SILL_Z));
+  const half = (NEXT_ROOM_START_Z - FRONT_Z) / 2;
+  // 敷居のある壁: 開口の前では柱の角までの距離、ほかでは壁の面までの距離。
+  // 柱のそばは肩が触れない程度まで寄れるので、斜めにもくぐれる
+  const beyond = side - DOORWAY.width / 2;
+  const face = toSill - half;
+  const away = beyond > 0 ? face : Math.hypot(beyond, Math.max(0, face));
+  const inNext = z > NEAR_SILL_Z && z < FAR_SILL_Z;
+  const clear = Math.min(
+    inNext ? SILL_WALL_CLEAR_NEXT_CM : SILL_WALL_CLEAR_CM,
+    JAMB_CLEAR_CM +
+      Math.max(0, beyond) * (inNext ? CLEAR_SLOPE_NEXT : CLEAR_SLOPE),
+  );
+  const sill = pressed(clear - away, 10);
+  const width = inNext ? NEXT_ROOM.width : ROOM.width;
+  const wall = side - (width / 2 - WALL_CLEAR_CM);
+  const back = Math.max(
+    BACK_WALL_Z + WALL_CLEAR_CM - z,
+    z - (NEAR_SILL_Z + FAR_SILL_Z - BACK_WALL_Z - WALL_CLEAR_CM),
+  );
+  return Math.max(sill, pressed(Math.max(wall, back), 40));
+}
+
+// 展示室の点に一番近い壁の、周長の座標（部屋の座標）
+function perimeterNear(p: P): number {
+  let best = 0;
+  let near = Number.POSITIVE_INFINITY;
+  for (const { wall, start } of PERIMETER.walls) {
+    const [nx, , nz] = wall.normal;
+    const x = p.x - wall.center[0];
+    const z = p.z - wall.center[2];
+    const away = x * nx + z * nz;
+    if (away >= near) continue;
+    near = away;
+    // 壁を向いて右が正
+    best = start + wall.length / 2 + (x * nz - z * nx);
+  }
+  return best;
+}
+
+// 展示室の中で、a から b へ壁沿いに歩くときに回る角の点（部屋の座標）。direction: 周長が増える向きが 1
+function corners(
+  from: number,
+  to: number,
+  direction: number,
+  away: number,
+): P[] {
+  const span = mod((to - from) * direction, PERIMETER.length);
+  return PERIMETER.walls
+    .map(({ start }, i) => {
+      const next = WALLS[i].normal;
+      const previous = WALLS[(i + WALLS.length - 1) % WALLS.length].normal;
+      const ahead = mod((start - from) * direction, PERIMETER.length);
+      const { wall } = PERIMETER.walls[i];
+      // 壁を向いて左の端
+      const x = wall.center[0] - (wall.normal[2] * wall.length) / 2;
+      const z = wall.center[2] + (wall.normal[0] * wall.length) / 2;
+      return {
+        ahead,
+        p: {
+          x: x + (next[0] + previous[0]) * away,
+          z: z + (next[2] + previous[2]) * away,
+        },
+      };
+    })
+    .filter(({ ahead }) => ahead < span)
+    .sort((a, b) => a.ahead - b.ahead)
+    .map(({ p }) => p);
+}
+
+// 点 p に一番近い、a と b を結ぶ線の上の点
+function nearestOnLine(a: P, b: P, p: P): P {
+  const x = b.x - a.x;
+  const z = b.z - a.z;
+  const t = ((p.x - a.x) * x + (p.z - a.z) * z) / Math.max(1, x * x + z * z);
+  const k = Math.min(1, Math.max(0, t));
+  return { x: a.x + x * k, z: a.z + z * k };
+}
+
+// すぐそこの行く先へ、まっすぐ寄る線
+function stepOver(from: P, to: P, distance: number): Curve {
+  const yaw = Math.atan2(to.x - from.x, to.z - from.z);
+  return {
+    cost: 0,
+    length: Math.max(1, distance),
+    points: [from, to],
+    yaw: [yaw, yaw],
+    gates: [],
+  };
+}
 
 export function planRoute(
   path: TourPath,
-  // 今いる所（一続きの座標）と、そこに当たる弧長、行く先の弧長
-  start: Vector3,
-  from: number,
+  stops: TourStop[],
+  start: RouteStart,
   target: number,
-  // 区間ごとの、道筋からの横のずれ（cm）
-  lateral: number[],
+  // 行く先の作品を正面から見る向き（一続きの座標）
+  facing: number,
+  // 毎回の違い（-1〜1）
+  jitter: number,
 ): Route {
-  const { stopS, length } = path;
-  const n = stopS.length;
-  const direction = Math.sign(target - from) || 1;
-  const reach = start.distanceTo(path.pointAt(target).setY(start.y));
-  const count = Math.max(
-    4,
-    Math.ceil(Math.max(Math.abs(target - from), reach) / STEP_CM),
-  );
-  const s = (i: number) =>
-    i === count ? target : from + ((target - from) * i) / count;
+  const direction = Math.sign(target - start.s) || 1;
+  const goalStop = stops[indexAt(path, target)];
+  const away = WALL_WALK_CM + jitter * WALL_WALK_JITTER_CM;
+  const goal = path.standAt(target);
 
-  const points: Vector3[] = [];
-  // 間にある敷居の弧長（歩く順）
-  const sillsAt: number[] = [];
-  for (let at = from; ; ) {
-    const next = at + direction * path.toSill(at, direction);
-    if ((target - next) * direction <= 0) break;
-    sillsAt.push(next);
-    at = next + direction;
+  // 通る所を順に並べる: 今いる所、（途中の作品の前、敷居）、行く先
+  type Station = P & { s: number; perimeter: number | null; sill: boolean };
+  const turnedRoom = (s: number) => path.turnedAt(s);
+  const roomPoint = (p: P, turned: boolean): P =>
+    turned ? { x: -p.x, z: NEAR_SILL_Z + FAR_SILL_Z - p.z } : p;
+  const sills: Station[] = [];
+  for (let at = start.s; ; ) {
+    const s = at + direction * path.toSill(at, direction);
+    if ((target - s) * direction <= 0) break;
+    const { x, z } = path.sillAt(s);
+    sills.push({ x, z, s, perimeter: PERIMETER_AT_DOOR, sill: true });
+    at = s + direction;
   }
-  if (sillsAt.length > 0) {
-    // 今いる所、敷居の真ん中、行く先を、まっすぐ結ぶ
-    const stations = [from, ...sillsAt, target];
-    const anchors = stations.map((at) => path.pointAt(at).setY(0));
-    anchors[0].copy(start).setY(0);
-    let k = 0;
-    for (let i = 0; i <= count; i++) {
-      const at = s(i);
-      while (k < stations.length - 2 && (at - stations[k + 1]) * direction > 0)
-        k++;
-      const t = (at - stations[k]) / (stations[k + 1] - stations[k]);
-      points.push(anchors[k].clone().lerp(anchors[k + 1], t));
-    }
-  } else {
-    const tangent = new Vector3();
-    const goal = path.pointAt(target);
-    // 間に別の作品があるときは、その前を通るので寄せない
-    const passing = stopS.some((base) => {
-      const ahead = mod((base - from) * direction, length);
-      return ahead > 1 && ahead < Math.abs(target - from) - 1;
+  const hereTurned = turnedRoom(start.s + direction * 0.01);
+  const here = roomPoint(start.point, hereTurned);
+  const standing = stops[indexAt(path, start.s)];
+  const stations: Station[] = [
+    {
+      ...start.point,
+      s: start.s,
+      // 作品の前では、その作品の壁（部屋の角の近くでは、隣の壁のほうが近いことがある）
+      perimeter: standing
+        ? standing.perimeter
+        : here.z < NEAR_SILL_Z
+          ? perimeterNear(here)
+          : null,
+      sill: false,
+    },
+    ...sills,
+  ];
+  // 敷居をまたがずに作品の前を通り抜けるときは、その前を通る
+  if (sills.length === 0)
+    path.stopS.forEach((base, i) => {
+      const s = base + Math.round((target - base) / path.length) * path.length;
+      for (const at of [s - path.length, s, s + path.length])
+        if ((at - start.s) * direction > 1 && (target - at) * direction > 1) {
+          const { x, z } = path.standAt(at);
+          stations.push({
+            x,
+            z,
+            s: at,
+            perimeter: stops[i].perimeter,
+            sill: false,
+          });
+        }
     });
-    const cut = passing ? 0 : CUT_ACROSS;
-    const away = start.clone().sub(path.pointAt(from)).setY(0);
-    // 道筋へ寄り終える所（全体に対する割合）
-    const join = Math.min(
-      1,
-      Math.max(JOIN_MIN_CM, away.length() * JOIN_PER_OFFSET) /
-        (count * STEP_CM),
-    );
-    for (let i = 0; i <= count; i++) {
-      const at = s(i);
-      // 区間（作品 k から次まで）の中の割合
-      const local = mod(at - stopS[0], length) + stopS[0];
-      let k = n - 1;
-      for (let j = 0; j < n; j++) if (stopS[j] <= local) k = j;
-      const span = (k + 1 < n ? stopS[k + 1] : stopS[0] + length) - stopS[k];
-      const aside =
-        lateral[k] *
-        Math.sin((Math.PI * (local - stopS[k])) / span) *
-        // 短い区間では、ずれも小さく
-        Math.min(1, span / 500);
-      const p = path.pointAt(at);
-      path.tangentAt(at, tangent);
-      p.x += tangent.z * aside;
-      p.z -= tangent.x * aside;
-      p.addScaledVector(away, 1 - smoothstep(0, join, i / count));
-      // 壁に沿って角まで行かず、部屋を斜めに横切る
-      const straight = start.clone().lerp(goal, i / count);
-      p.lerp(straight, cut);
-      points.push(p.setY(0));
+  stations.sort((a, b) => (a.s - b.s) * direction);
+  stations.push({
+    x: goal.x,
+    z: goal.z,
+    s: target,
+    perimeter: goalStop.perimeter,
+    sill: false,
+  });
+
+  // 沿って歩く折れ線: 展示室の中では、壁の角を回る
+  const guide: P[] = [start.point];
+  for (let i = 1; i < stations.length; i++) {
+    const [a, b] = [stations[i - 1], stations[i]];
+    if (a.perimeter !== null && b.perimeter !== null) {
+      const turned = turnedRoom((a.s + b.s) / 2);
+      // 作品どうしは一周する向きに、敷居との間と、部屋の中ほどからは近い側へ回る
+      const door = a.sill || b.sill;
+      const nearer = door || (i === 1 && !standing);
+      const around = nearer
+        ? mod(b.perimeter - a.perimeter, PERIMETER.length) <
+          PERIMETER.length / 2
+          ? 1
+          : -1
+        : direction;
+      const span = mod((b.perimeter - a.perimeter) * around, PERIMETER.length);
+      if (!door || span < PERIMETER.length * ALONG_WALLS)
+        for (const p of corners(a.perimeter, b.perimeter, around, away)) {
+          const corner = roomPoint(p, turned);
+          // 角の内側を通る: a と b を結ぶ直線のほうへ寄せる
+          const { x, z } = nearestOnLine(a, b, corner);
+          const cut = door ? CUT_TO_DOOR : CUT_CORNER;
+          guide.push({
+            x: corner.x + (x - corner.x) * cut,
+            z: corner.z + (z - corner.z) * cut,
+          });
+        }
     }
+    guide.push({ x: b.x, z: b.z });
   }
-  points[0].copy(start).setY(0);
-  points[count].copy(path.pointAt(target)).setY(0);
 
-  // 両端を止めたままならす
-  let xs = points.map((p) => p.x);
-  let zs = points.map((p) => p.z);
-  const relax = (v: number[]) =>
-    v.map((x, i) =>
-      i === 0 || i === count ? x : x / 2 + (v[i - 1] + v[i + 1]) / 4,
-    );
-  for (let i = 0; i < SMOOTH_ITERATIONS; i++) {
-    xs = relax(xs);
-    zs = relax(zs);
-  }
-  // 敷居の真ん中へ戻す
-  const sills = sillsAt.map((at) =>
-    Math.min(
-      count - 1,
-      Math.max(1, Math.round(((at - from) / (target - from)) * count)),
-    ),
+  // 踏み出す向き: 立っているなら行く先の側へ斜めに、歩いているならそのまま
+  const first = Math.atan2(guide[1].x - guide[0].x, guide[1].z - guide[0].z);
+  const turn = wrapAngle(first - start.yaw);
+  const straight = sills.length === 0 && stations.length === 2;
+  // ほぼ真後ろへ向かうときと、歩きながら引き返すときは、右回りと左回りの両方の線を引いて比べる
+  const side = Math.sign(turn) || 1;
+  const either = start.moving ? EITHER_WAY_MOVING : EITHER_WAY;
+  const sides = Math.abs(turn) > either ? [side, -side] : [side];
+  // 着く間際に行き先を戻したときなど、行く先がすぐそこなら、曲がらずに寄る（短すぎて、曲がる線は引けない）
+  const near = Math.hypot(goal.x - start.point.x, goal.z - start.point.z);
+  if (straight && near < STEP_OVER_CM) sides.length = 0;
+  const solve = (side: number, line: P[], follow: number) =>
+    solveCurve({
+      start: start.point,
+      startYaw: start.moving
+        ? start.yaw
+        : start.yaw + side * Math.min(Math.abs(turn), FIRST_STEP),
+      startSlack: start.moving ? MOVING_SLACK : FIRST_STEP_SLACK,
+      startBend: start.bend,
+      side,
+      gates: sills,
+      goal,
+      endYaw: facing,
+      endSlack: ARRIVE_SLACK,
+      guide: line,
+      follow,
+      tooClose,
+    });
+  const curves = sides.map((side) => solve(side, guide, FOLLOW));
+  // 敷居の中で引き返したときなど、壁沿いの線からは無理のない線が見つからないことがある。通る所だけを決めて引き直す
+  if (curves.length && Math.min(...curves.map(({ cost }) => cost)) > HARD)
+    curves.push(...[1, -1].map((side) => solve(side, stations, 0)));
+  // 立っている所からは、着くまでに体が回る角度で比べる。歩いている途中の引き返しでは、行く先の作品が目に入るまでに
+  // 頭が回る角度で比べ、差が小さければ、見ながら来た壁の側へ回る（反対へ回ると、部屋を一周して見せる動きになる）
+  const toPicture = wrapAngle(
+    Math.atan2(
+      goal.x + Math.sin(facing) * goalStop.viewingDistance - start.point.x,
+      goal.z + Math.cos(facing) * goalStop.viewingDistance - start.point.z,
+    ) - start.yaw,
   );
-  for (const sill of sills) {
-    const near = Math.min(sill, count - sill) * STEP_CM;
-    // 敷居のすぐ前で線を引き直したときは、そのまま抜ける
-    const off = xs[sill] * smoothstep(60, 170, near);
-    // 両端では、ずらす量も傾きも 0（歩き出しや着くときに折れない）
-    const width = Math.min(CENTERING_CM * 2, near);
-    for (let i = 1; i < count; i++)
-      xs[i] -= off * (1 - smoothstep(0, width, Math.abs(i - sill) * STEP_CM));
-  }
+  const wallSide = Math.sign(wrapAngle(facing - start.yaw)) || 1;
+  const lookBack = (side: number) =>
+    (toPicture * side >= 0
+      ? Math.abs(toPicture)
+      : 2 * Math.PI - Math.abs(toPicture)) -
+    (side === wallSide ? BACK_BY_WALL : 0);
+  const effort = ({ cost, yaw }: Curve) => {
+    if (start.moving)
+      return (
+        BACK_COST * cost +
+        TURN_COST *
+          lookBack(Math.sign(yaw[Math.floor(yaw.length / 3)] - yaw[0]) || 1)
+      );
+    const end = yaw[yaw.length - 1];
+    let turned = Math.abs(wrapAngle(facing - end));
+    for (let i = 1; i < yaw.length; i++)
+      turned += Math.abs(yaw[i] - yaw[i - 1]);
+    return cost + TURN_COST * turned;
+  };
+  const curve = curves.length
+    ? curves.reduce((a, b) => (effort(b) < effort(a) ? b : a))
+    : stepOver(start.point, goal, near);
 
-  const lengths = [0];
-  for (let i = 1; i <= count; i++)
-    lengths.push(
-      lengths[i - 1] + Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]),
-    );
-  const total = lengths[count];
-  // 折れ線の角が速さと向きに出ないように、点での向きを前後の点から求め、3 次の曲線でつなぐ
-  const slope = (v: number[], i: number) => {
+  const { points, yaw, length } = curve;
+  const count = points.length - 1;
+  const h = length / count;
+  const bends = yaw.map((_, i) => {
     const a = Math.max(0, i - 1);
     const b = Math.min(count, i + 1);
-    return (v[b] - v[a]) / Math.max(1e-6, lengths[b] - lengths[a]);
-  };
-  // 曲がりの半径から決まる速さ。急な曲がりの手前から、落とせる速さで下げておく
-  const pace = lengths.map((_, i) => {
-    if (i === 0 || i === count) return Number.POSITIVE_INFINITY;
-    const a = Math.atan2(xs[i] - xs[i - 1], zs[i] - zs[i - 1]);
-    const b = Math.atan2(xs[i + 1] - xs[i], zs[i + 1] - zs[i]);
-    const span = Math.max(1e-6, (lengths[i + 1] - lengths[i - 1]) / 2);
-    const turn = Math.abs(wrapAngle(b - a)) / span;
-    return Math.sqrt(LATERAL_ACCEL / Math.max(turn, 1e-6));
+    return (yaw[b] - yaw[a]) / ((b - a) * h);
   });
+  // 曲がりの手前から、落とせる速さで下げておく
+  const pace = bends.map((bend) =>
+    Math.min(1, Math.cbrt(1 / Math.max(1e-6, Math.abs(bend) * EASY_RADIUS_CM))),
+  );
   for (let i = count - 1; i >= 0; i--)
     pace[i] = Math.min(
       pace[i],
-      Math.sqrt(pace[i + 1] ** 2 + 2 * SLOWING * (lengths[i + 1] - lengths[i])),
+      Math.sqrt(pace[i + 1] ** 2 + (2 * SLOWING * h) / WALK_SPEED ** 2),
     );
-  const indexAt = (q: number) => {
-    let lo = 0;
-    let hi = count;
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-      if (lengths[mid] <= q) lo = mid;
-      else hi = mid;
-    }
-    return lo;
+  const read = (values: number[], d: number) => {
+    const x = Math.min(count, Math.max(0, d / h));
+    const i = Math.min(count - 1, Math.floor(x));
+    return values[i] + (values[i + 1] - values[i]) * (x - i);
   };
+  const crossed = sills.map((sill, k) => ({
+    d: curve.gates[k] * length,
+    s: sill.s,
+  }));
+  const marks = [{ d: 0, s: start.s }, ...crossed, { d: length, s: target }];
+
   return {
-    length: total,
-    paceAt: (d) => {
-      const lo = indexAt(d);
-      return Math.min(pace[lo], pace[lo + 1]);
-    },
-    sills: sills.map((i, k) => ({ d: lengths[i], s: sillsAt[k] })),
-    at(d, point, heading) {
-      const q = Math.min(total, Math.max(0, d));
-      const lo = indexAt(q);
-      const hi = lo + 1;
-      const span = Math.max(1e-6, lengths[hi] - lengths[lo]);
-      const u = Math.min(1, (q - lengths[lo]) / span);
+    length,
+    short: curves.length === 0,
+    sills: crossed,
+    paceAt: (d) => read(pace, d),
+    bendAt: (d) => read(bends, d),
+    yawAt: (d) => read(yaw, d),
+    at(d, point) {
+      const q = Math.min(length, Math.max(0, d));
+      const i = Math.min(count - 1, Math.floor(q / h));
+      const u = q / h - i;
+      const [a, b] = [points[i], points[i + 1]];
+      // 折れ線の角が速さに出ないように、両端の進む向きに合わせた 3 次の曲線でつなぐ
       const u2 = u * u;
       const u3 = u2 * u;
-      const curve = (v: number[]) => {
-        const m0 = slope(v, lo) * span;
-        const m1 = slope(v, hi) * span;
-        return {
-          value:
-            (2 * u3 - 3 * u2 + 1) * v[lo] +
-            (u3 - 2 * u2 + u) * m0 +
-            (3 * u2 - 2 * u3) * v[hi] +
-            (u3 - u2) * m1,
-          rate:
-            ((6 * u2 - 6 * u) * (v[lo] - v[hi]) +
-              (3 * u2 - 4 * u + 1) * m0 +
-              (3 * u2 - 2 * u) * m1) /
-            span,
-        };
-      };
-      const x = curve(xs);
-      const z = curve(zs);
-      const size = Math.hypot(x.rate, z.rate) || 1;
-      // 進む向き（行く先へ向かう向き）
-      const hx = x.rate / size;
-      const hz = z.rate / size;
-      point.set(x.value + hx * (d - q), 0, z.value + hz * (d - q));
-      heading?.set(hx, 0, hz);
-      return s(0) + ((s(count) - s(0)) * (lo + u)) / count;
+      const from = u3 - 2 * u2 + u;
+      const to = u3 - u2;
+      const mix = 3 * u2 - 2 * u3;
+      point.set(
+        a.x +
+          (b.x - a.x) * mix +
+          h * (Math.sin(yaw[i]) * from + Math.sin(yaw[i + 1]) * to),
+        0,
+        a.z +
+          (b.z - a.z) * mix +
+          h * (Math.cos(yaw[i]) * from + Math.cos(yaw[i + 1]) * to),
+      );
+      let k = 1;
+      while (k < marks.length - 1 && marks[k].d < q) k++;
+      const [m, n] = [marks[k - 1], marks[k]];
+      return m.s + ((n.s - m.s) * (q - m.d)) / Math.max(1e-6, n.d - m.d);
     },
   };
 }
+
+// 弧長 s の作品の番号
+export function indexAt(path: TourPath, s: number): number {
+  return path.stopS.findIndex((base) => {
+    const d = mod(s - base, path.length);
+    return Math.min(d, path.length - d) < 1;
+  });
+}
+
+// 展示室の出入り口の、周長の座標（手前の壁の真ん中）
+const PERIMETER_AT_DOOR = (() => {
+  const entry = PERIMETER.walls.find(({ wall }) => wall.id === "front");
+  if (!entry) throw new Error("手前の壁がありません");
+  return entry.start + entry.wall.length / 2;
+})();

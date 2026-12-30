@@ -207,8 +207,8 @@ export const HANGINGS: Hanging[] = [
     title: "真珠の耳飾りの少女",
     artist: "フェルメール",
     sizeCm: { width: 39, height: 44.5 },
-    // 目元の層が届くまで見せる、止まった画像
-    image: "/paintings/gallery/girl-with-a-pearl-earring.webp",
+    // 目元の層が届くまで見せる、止まった画像（目が動く絵と同じ物。2 枚読まず、替わっても色が変わらない）
+    image: "/paintings/girl-with-a-pearl-earring/base.webp",
     frame: "giltNarrow",
   },
   dummy(

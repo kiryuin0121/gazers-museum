@@ -15,11 +15,19 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   transpilePackages: ["three"],
-  // 肖像画の制作が読む仮装の設定と切り出し（パスを組み立てて読むので、自動では含まれない）
+  // 肖像画の制作が読む仮装の設定と切り出し（パスを組み立てて読む。使わない原画などは含めない）
   outputFileTracingIncludes: {
     "/api/portraits": [
       "./services/portrait/costumes/*/costume.json",
       "./services/portrait/costumes/*/head.png",
+    ],
+  },
+  outputFileTracingExcludes: {
+    "/api/portraits": [
+      "./services/portrait/costumes/*/original.png",
+      "./services/portrait/costumes/*/mask.png",
+      "./services/portrait/costumes/*/unfinished-head.png",
+      "./services/portrait/costumes/*/*.md",
     ],
   },
   turbopack: {

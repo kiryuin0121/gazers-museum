@@ -169,7 +169,10 @@ export default function HungPicture({
       <group position={[0, 0, -rail.backZ]}>
         {imageLoader}
         <AfterReady>
-          <RailFrame meta={rail} spot={spot} />
+          {/* 形の送信とコンパイルを、歩いて初めて見えた瞬間ではなく、読み終えたときに済ませる */}
+          <CompiledGroup>
+            <RailFrame meta={rail} spot={spot} />
+          </CompiledGroup>
         </AfterReady>
         {eyePainting && (
           // 絵が替わったら、前の絵の失敗を引き継がない
@@ -517,7 +520,7 @@ function CompiledGroup({
   onShown,
 }: {
   children: ReactNode;
-  onShown: () => void;
+  onShown?: () => void;
 }) {
   const group = useRef<Group>(null);
   const gl = useThree((state) => state.gl) as unknown as WebGPURenderer;
@@ -552,7 +555,7 @@ function CompiledGroup({
         if (cancelled) return;
         for (const object of culled) object.frustumCulled = true;
         for (const object of objects) object.layers.set(0);
-        onShownRef.current();
+        onShownRef.current?.();
       });
     return () => {
       cancelled = true;

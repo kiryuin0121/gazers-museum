@@ -22,8 +22,8 @@ const MIN_DPR = 0.75;
 const COOLDOWN_S = 0.6;
 // 止まってから戻し始めるまで（秒）と、戻す量・間隔（少しずつ戻して、切り替わりを目立たせない）
 const RESTORE_DELAY_S = 0.3;
-const STEP_UP = 0.05;
-const STEP_UP_EVERY_S = 0.15;
+const STEP_UP = 0.1;
+const STEP_UP_EVERY_S = 0.3;
 
 // 計測の表示（?perf）が読む値
 export const resolutionStats = {

@@ -163,7 +163,7 @@ function uniformLayout(layout: DamaskWallLayout) {
       intensity: 0,
       color: "#000000",
     });
-    spot.coneCos.value = 2;
+    spot.cone.value.set(2, 3);
     return { spot, ...uniformRect(EMPTY_RECT, NO_SHADOW) };
   });
   const panels = Array.from({ length: WALL_PANEL_SLOTS }, (_, i) => {
@@ -404,7 +404,7 @@ export function damaskWallNodes(
     for (const pool of u.pools) {
       const fromLight = positionWorld.sub(pool.spot.position).normalize();
       If(
-        dot(fromLight, pool.spot.direction).greaterThan(pool.spot.coneCos),
+        dot(fromLight, pool.spot.direction).greaterThan(pool.spot.cone.x),
         () => {
           const cast = softRect(
             cm,

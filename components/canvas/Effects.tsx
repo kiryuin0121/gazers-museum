@@ -8,6 +8,7 @@ import { film } from "three/addons/tsl/display/FilmNode.js";
 import { smaa } from "three/addons/tsl/display/SMAANode.js";
 import {
   bitAnd,
+  convertToTexture,
   Fn,
   float,
   floatBitsToUint,
@@ -25,7 +26,10 @@ import {
   vec4,
 } from "three/tsl";
 import {
+  HalfFloatType,
   RenderPipeline,
+  type RenderTarget,
+  UnsignedByteType,
   Vector2,
   Vector3,
   type WebGPURenderer,
@@ -43,8 +47,26 @@ import { compileGate } from "./ReadyProbe";
 
 // ぼけの大きさ。合焦面から離れて最もぼけるまでの距離は lib/tour/gaze.ts の blurRange
 const BLUR_SCALE = 11;
+// 上の値を決めたときの、描画先の高さ（画素）。ぼけは画面の高さに対して同じ大きさにする
+// （画素数のままだと、歩く間に解像度を下げたとき（AdaptiveResolution）にぼけが強まり、画面の細かいスマホでは弱まる）
+const BLUR_HEIGHT_PX = 1200;
 // ぼけた所の明るさの上限（リニア）
 const BLURRED_PEAK = 0.7;
+
+// 途中の結果を受ける描画先に、使わない深度を付けない
+const NO_DEPTH = { type: HalfFloatType, depthBuffer: false };
+
+// SMAA の途中の 2 枚（縁と重み）は 0〜1 の値なので、1 色 8 ビットで足りる
+function lighterSmaa<T>(node: T): T {
+  const { _renderTargetEdges, _renderTargetWeights } =
+    node as unknown as Record<
+      "_renderTargetEdges" | "_renderTargetWeights",
+      RenderTarget
+    >;
+  _renderTargetEdges.texture.type = UnsignedByteType;
+  _renderTargetWeights.texture.type = UnsignedByteType;
+  return node;
+}
 
 // 写真らしさの後処理。どれも「気づかれない強さ」に留める（強くすると加工した CG に見える）
 // - ブルーム: しきい値を高くし、金の稜線やニスの最も明るい光だけをにじませる
@@ -149,7 +171,12 @@ export default function Effects({
       depthOfField > 0 && focusTarget
         ? (averageBokeh(
             dof(
-              tamed,
+              convertToTexture(
+                tamed,
+                null,
+                null,
+                NO_DEPTH,
+              ) as unknown as typeof tamed,
               scenePass.getViewZNode(),
               focus,
               range as unknown as ReturnType<typeof float>,
@@ -172,7 +199,9 @@ export default function Effects({
     // 粒は縁の検出を乱すので、SMAA の後に乗せる
     const display = renderOutput(vignetted);
     p.outputNode = film(
-      smaa(display) as unknown as typeof display,
+      lighterSmaa(
+        smaa(convertToTexture(display, null, null, NO_DEPTH)),
+      ) as unknown as typeof display,
       float(grain),
     );
     return p;
@@ -192,11 +221,14 @@ export default function Effects({
 
   useEffect(() => () => pipeline.dispose(), [pipeline]);
   // 優先度 1 で描画を引き受ける（R3F の通常の描画を置き換える）
+  const buffer = useMemo(() => new Vector2(), []);
   const toTarget = useMemo(() => new Vector3(), []);
   const forward = useMemo(() => new Vector3(), []);
   useFrame((_, delta) => {
     if (focusTarget) {
-      blur.scale.value = depthOfField * BLUR_SCALE;
+      gl.getDrawingBufferSize(buffer);
+      blur.scale.value =
+        depthOfField * BLUR_SCALE * (buffer.y / BLUR_HEIGHT_PX);
       camera.getWorldDirection(forward);
       if (focusTarget === "tour") {
         toTarget

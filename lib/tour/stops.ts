@@ -1,14 +1,10 @@
 import type { StandingView } from "@/components/canvas/StandingViewer";
-import {
-  STOP_ORDER,
-  VISITOR_FRAME_ID,
-  WALLS,
-  wallRight,
-} from "@/lib/galleryRoom";
+import { STOP_ORDER, VISITOR_FRAME_ID, WALLS } from "@/lib/galleryRoom";
 import { type Painting, paintings } from "@/lib/paintings";
 import { costumes } from "@/lib/portrait/costume";
 import type { PlacedHanging } from "@/lib/roomLayout";
 import type { VirtualSpot } from "@/shaders/virtualLight";
+import { smoothstep } from "./motion";
 
 // 止まって鑑賞する作品（目が動く作品と、隣の部屋の絵）と、その前の鑑賞位置
 export type TourStop = {
@@ -23,10 +19,8 @@ export type TourStop = {
   perimeter: number | null;
   // 材質の中の光だけで照らす絵（本物の灯が無い、隣の部屋の絵）
   still: boolean;
-  // 歩いて近づくとき、見つけた作品を視線からこの角度（ラジアン）より外へは外さない。縦長の画面では狭い
-  holdAngle: number;
-  // 視線が頭の向きより先へ動く角度の上限（ラジアン）。画面の外は見ない
-  gazeAngle: number;
+  // 額縁の外形の幅の半分（cm）
+  halfWidthCm: number;
   // 作品を照らすスポットライト
   spot: VirtualSpot;
 };
@@ -43,28 +37,17 @@ export const PERIMETER = (() => {
   return { walls, length: start };
 })();
 
-// 周長の座標の点（床の上の x、z）と、その壁の法線
-export function perimeterPoint(p: number): {
-  x: number;
-  z: number;
-  normal: [number, number];
-} {
-  const q = ((p % PERIMETER.length) + PERIMETER.length) % PERIMETER.length;
-  const entry =
-    PERIMETER.walls.find((w) => q < w.start + w.wall.length) ??
-    PERIMETER.walls[PERIMETER.walls.length - 1];
-  const { wall } = entry;
-  const r = wallRight(wall);
-  const t = q - entry.start - wall.length / 2;
-  return {
-    x: wall.center[0] + r[0] * t,
-    z: wall.center[2] + r[2] * t,
-    normal: [wall.normal[0], wall.normal[2]],
-  };
-}
-
 // 立つ人の視点の縦の画角（Scene.tsx の Canvas の fov）
-const STANDING_FOV_DEG = 55;
+export const STANDING_FOV_DEG = 55;
+// 縦長の画面で、歩く間だけ広げる縦の画角（度）。立つ人の視点のままだと、横に見える幅が 27 度しか無く、
+// 振り返る間に絵が 0.5 秒で画面を横切ったり、壁紙だけが映ったりする。
+// 広げすぎると（18 度で試した）、歩き出しに下がり、着く前に拡大するように見える
+const WALKING_WIDEN_DEG = 8;
+// 縦長とみなす、横の画角の半分（ラジアン）: 完全に縦長の扱いにする値と、横長の扱いにする値
+const NARROW_HALF: [number, number] = [
+  (14 * Math.PI) / 180,
+  (28 * Math.PI) / 180,
+];
 // 立つ人の視点で、絵に寄れる最短の距離（cm）
 export const MIN_DISTANCE_CM = 100;
 // 部屋の角を、画面の端からこの角度だけ外に置く
@@ -106,25 +89,46 @@ export function farthestInRoom(
     : room / Math.tan(angle);
 }
 
-// 見つけた作品を外さない角度の上限（ラジアン）。頭の向きをならす分（lib/tour/heading.ts。約 10 度）だけ
-// 外へずれるので、画面の横の画角の半分に対する割合から、その分を引いておく
-const HOLD_ANGLE = (15 * Math.PI) / 180;
-const HOLD_IN_VIEW = 0.8;
-const HOLD_SLACK = (10 * Math.PI) / 180;
+// 歩きながら、行く先の作品を見るために首（と肩）を回す角度の上限（ラジアン）。画面の端までで真横の少し後ろが見えるように決めるので、
+// 画面が縦長で狭いほど大きく回す（足りないと、着く手前で作品が画面の外へ出てしまう）
+const HEAD_REACH = (105 * Math.PI) / 180;
+const HEAD_MOST = (86 * Math.PI) / 180;
 const GAZE_IN_VIEW = 0.5;
+
+// 画面の形で決まる、歩き方の値
+export type ScreenView = {
+  // 画面の横の画角の半分（ラジアン。立っているとき）
+  halfFov: number;
+  // 縦長の画面の度合い（0〜1）
+  narrow: number;
+  // 歩く間に縦の画角を広げる量（度。縦長の画面だけ）
+  widenDeg: number;
+  // 歩いて近づくとき、見つけた作品を見るために首を回す角度の上限（ラジアン）
+  headTurn: number;
+  // 視線が頭の向きより先へ動く角度の上限（ラジアン）。画面の外は見ない
+  gazeAngle: number;
+};
+
+// aspect: 画面の横 ÷ 縦
+export function screenView(aspect: number): ScreenView {
+  const halfFov = Math.atan(
+    Math.tan((STANDING_FOV_DEG * Math.PI) / 360) * aspect,
+  );
+  const narrow = 1 - smoothstep(...NARROW_HALF, halfFov);
+  return {
+    halfFov,
+    narrow,
+    widenDeg: WALKING_WIDEN_DEG * narrow,
+    headTurn: Math.min(HEAD_MOST, HEAD_REACH - halfFov),
+    gazeAngle: halfFov * GAZE_IN_VIEW,
+  };
+}
 
 export function tourStops(
   placed: PlacedHanging[],
-  // 画面の横 ÷ 縦（開いたときの値。途中で変えても、道筋は作り直さない）
+  // 画面の横 ÷ 縦（開いたときの値。途中で変えても、立つ所は変えない）
   aspect: number,
 ): TourStop[] {
-  const halfH = Math.atan(
-    Math.tan((STANDING_FOV_DEG * Math.PI) / 360) * aspect,
-  );
-  const holdAngle = Math.min(
-    HOLD_ANGLE,
-    Math.max(0, halfH * HOLD_IN_VIEW - HOLD_SLACK),
-  );
   return STOP_ORDER.map((id) => {
     const found = placed.find((p) => p.hanging.id === id);
     if (!found) throw new Error(`${id} が展示室にありません`);
@@ -207,8 +211,7 @@ export function tourStops(
         ? entry.start + found.wall.length / 2 + found.hanging.along
         : null,
       still: !painting,
-      holdAngle,
-      gazeAngle: halfH * GAZE_IN_VIEW,
+      halfWidthCm: found.frameOuter.width / 2,
       spot: found.spot,
     };
   });

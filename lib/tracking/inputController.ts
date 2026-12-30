@@ -4,8 +4,7 @@ import { FaceTracker } from "./faceTracker";
 import { defaultAssumptions, isCoarsePointer } from "./units";
 
 // 見ている人の入力の切り替え（段階 6）。入口のモーダルと、画面の左下の切り替えボタンから呼ぶ。
-// カメラの許可は、ボタンを押した瞬間（ユーザーの操作の中）でしか求められないので、
-// どちらの関数もクリックの処理の中から直接呼ぶこと
+// カメラの許可を求める画面は、呼ぶとすぐに出る。初めて許可を求めるのは、ボタンを押したときだけにする
 
 let video: HTMLVideoElement | null = null;
 // 準備中（許可を待つ間など）の物も入れておき、いつでも止められるようにする

@@ -1,6 +1,5 @@
 "use client";
 
-import { useControls } from "leva";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 // 知らせを出しておく時間（ms）
@@ -8,6 +7,7 @@ const MESSAGE_MS = 4000;
 
 import { registerVideo } from "@/lib/tracking/inputController";
 import { defaultAssumptions, isCoarsePointer } from "@/lib/tracking/units";
+import { useTuning } from "@/lib/tuning";
 import { useViewerStore } from "@/stores/viewer";
 
 // 見ている人の位置の入力。カメラ（顔のトラッキング）か、マウス（PC）で代用する。スマホのタッチでは、画面の正面にいるものとする。
@@ -20,23 +20,26 @@ export default function ViewerInput({ debug }: { debug: boolean }) {
   const setViewer = useViewerStore((state) => state.set);
 
   // 画面とカメラの仮定の値。端末の種類ごとの既定値から始め、操作パネルで変えられる
-  const defaults = useMemo(() => defaultAssumptions(), []);
-  const assumptions = useControls("仮定の値", {
-    cameraHFovDeg: {
-      label: "カメラ画角°",
-      value: defaults.cameraHFovDeg,
-      min: 40,
-      max: 100,
-      step: 1,
-    },
-    cmPerCssPx: {
-      label: "cm / CSS px",
-      value: defaults.cmPerCssPx,
-      min: 0.01,
-      max: 0.04,
-      step: 0.001,
-    },
-  });
+  const controls = useMemo(() => {
+    const defaults = defaultAssumptions();
+    return {
+      cameraHFovDeg: {
+        label: "カメラ画角°",
+        value: defaults.cameraHFovDeg,
+        min: 40,
+        max: 100,
+        step: 1,
+      },
+      cmPerCssPx: {
+        label: "cm / CSS px",
+        value: defaults.cmPerCssPx,
+        min: 0.01,
+        max: 0.04,
+        step: 0.001,
+      },
+    };
+  }, []);
+  const assumptions = useTuning("仮定の値", controls);
 
   useEffect(() => {
     setViewer({ assumptions });

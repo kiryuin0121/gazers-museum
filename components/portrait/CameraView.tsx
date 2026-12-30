@@ -60,10 +60,17 @@ export default function CameraView({
         prepared = false;
         throw error;
       });
-      const started = performance.now();
+      let started = performance.now();
       let since = 0;
       let good = 0;
       while (!stopped) {
+        // 別のタブを見ている間は撮らない。戻ってきたら、待ち直す
+        if (document.hidden) {
+          since = 0;
+          started = performance.now();
+          await new Promise((resolve) => setTimeout(resolve, INTERVAL_MS));
+          continue;
+        }
         const pressed = shutter.current;
         const patient = performance.now() - started < PATIENCE_MS;
         const result = await capture(
@@ -72,6 +79,7 @@ export default function CameraView({
           pressed || !patient ? "accept" : "guide",
         );
         if (stopped) return;
+        if (document.hidden) continue;
         setIssue(result.issue);
         const now = performance.now();
         if (pressed) shutter.current = false;

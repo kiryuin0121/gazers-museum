@@ -16,6 +16,7 @@ import {
   AROUND_REACH,
   blurRange,
   FOCUS_RATE,
+  goalFrom,
   rangeBehind,
   sightFrom,
   sightsOf,
@@ -23,7 +24,7 @@ import {
 } from "@/lib/tour/gaze";
 import { smoothstep, wrapAngle } from "@/lib/tour/motion";
 import { turnPoint } from "@/lib/tour/path";
-import { type TourStop, tourStops } from "@/lib/tour/stops";
+import { STANDING_FOV_DEG, type TourStop, tourStops } from "@/lib/tour/stops";
 import { createWalker } from "@/lib/tour/walker";
 
 const placed = (() => {
@@ -54,7 +55,7 @@ export function makeStops(aspect: number): TourStop[] {
 const sights = sightsOf(placed);
 
 // 決まった乱数（同じ種なら同じ歩き）
-export function seeded(seed: number) {
+function seeded(seed: number) {
   let a = seed * 0x9e3779b1;
   return () => {
     a = (a + 0x6d2b79f5) | 0;
@@ -84,7 +85,7 @@ export type Frame = {
   // ピントの点（部屋が回っても途切れない座標）
   focusX: number;
   focusZ: number;
-  // 見ている所のぼけ（0 で鮮明、1 で最もぼける。画面に出る値。components/canvas/Effects.tsx と同じ計算）
+  // 見ている所のぼけ（0 で鮮明、1 で最もぼける。components/canvas/Effects.tsx と同じ計算。画面に出る量は、lib/averageBokeh.ts の上限の分だけ弱い）
   defocus: number;
   // 画面の中ほど（頭の向きから 30 度の内）に絵があるとき、画面に映っている絵のうち一番鮮明な物のぼけ。無ければ 0
   dull: number;
@@ -96,6 +97,13 @@ export type Frame = {
   goalSeen: boolean;
   // 行く先の絵が映っているが、中ほど（中心から 15cm まで）が画面の端で切れている
   goalCut: boolean;
+  // 行く先の絵のぼけ（画面に映っているとき。出入り口越しも含む）。映っていなければ 0
+  goalBlur: number;
+  // 見ている向きからの、行く先の絵のずれ（ラジアン。見えない所にあれば null）と、着くまでの残り（cm）
+  goalOff: number | null;
+  left: number;
+  // 画面に、絵の中心も出入り口も映っていない（壁紙と、端で切れた額縁だけ）
+  empty: boolean;
   turned: boolean;
   // 見る人の座標が回ったフレームと、隣の部屋が回ったフレーム
   flipped: boolean;
@@ -124,8 +132,9 @@ export function trace(options: {
   const stops = makeStops(aspect);
   const rand = seeded(seed);
   // 横の画角の半分（ラジアン）
-  const halfFov = Math.atan(Math.tan((27.5 * Math.PI) / 180) * aspect);
-  const walker = createWalker(stops, from, sights, rand);
+  const halfFovAt = (widen: number) =>
+    Math.atan(Math.tan(((STANDING_FOV_DEG + widen) * Math.PI) / 360) * aspect);
+  const walker = createWalker(stops, from, sights, aspect, rand);
   const stop = stops[from];
   const { center, yaw } = stop.frame;
   const d = options.distance ?? stop.closeDistance;
@@ -167,6 +176,7 @@ export function trace(options: {
       else walker.request(move.step ?? 1, pose);
     }
     const out = walker.step(i === 0 ? 0 : 1 / FPS);
+    const halfFov = halfFovAt(out.widen);
     if (Number.isNaN(out.yaw + out.position.x))
       throw new Error(`計算が壊れた（${from} から、${JSON.stringify(moves)}）`);
     const flipped = walker.turned() !== turned && i > 0;
@@ -195,19 +205,19 @@ export function trace(options: {
       ? (at.z - before.z) * FPS * sign
       : pose.velocity.z * first;
     before = at;
-    const fx = out.focus.x - out.position.x;
-    const fz = out.focus.z - out.position.z;
+    const fx = walker.focus.point.x - out.position.x;
+    const fz = walker.focus.point.z - out.position.z;
     // 画面のピント: 決めた点を少し遅れて追う
     const depth = Math.hypot(fx, fz);
     const sharp: [number, number] =
-      out.arrived === null ? out.sharp : [depth, depth];
+      out.arrived === null ? walker.focus.sharp : [depth, depth];
     focus =
       i === 0
         ? depth
         : focus + (depth - focus) * (1 - Math.exp(-FOCUS_RATE / FPS));
     const reach = blurRange(focus, sharp);
     range = Math.max(reach, range + (reach - range) * (1 - Math.exp(-3 / FPS)));
-    const behind = rangeBehind(range, focus, out.backdrop);
+    const behind = rangeBehind(range, focus, walker.focus.backdrop);
     // 合焦面からの離れ具合（1 で最もぼける。手前と奥で幅が違う）
     const awayAt = (d: number) =>
       Math.abs(d - focus) / (d > focus ? behind : range);
@@ -215,6 +225,7 @@ export function trace(options: {
     // 視線の周りのぼけは、components/canvas/Effects.tsx の beside と同じ計算
     const aim = Math.atan2(fx, fz);
     let central = false;
+    let shown = false;
     // 画面の端で切れていない絵のぼけ
     const whole: number[] = [];
     const inView = sights.flatMap((s) => {
@@ -224,11 +235,12 @@ export function trace(options: {
       if (!seen || seen.angle > halfFov + Math.atan2(30, seen.distance) * 0.7)
         return [];
       if (seen.angle < Math.PI / 6) central = true;
+      if (seen.angle < halfFov) shown = true;
       const offset = sightFrom(s, ex, ez, aim, walker.roomTurned())?.angle ?? 0;
-      const clear = out.clearCm / depth;
+      const clear = walker.focus.clearCm / depth;
       const beside =
         smoothstep(clear, clear * AROUND_REACH, Math.tan(offset)) *
-        out.around *
+        walker.focus.around *
         AROUND_MOST;
       const away = awayAt(seen.distance * Math.cos(seen.angle));
       const blurred = smoothstep(0, 1, away + beside);
@@ -248,17 +260,17 @@ export function trace(options: {
       const to = out.yaw + (k / 10 - 1) * halfFov;
       const open = wallDistance(ex, ez, to, true);
       if (open - wallDistance(ex, ez, to, false) < 1) return 1;
-      const clear = out.clearCm / depth;
+      const clear = walker.focus.clearCm / depth;
       const beside =
         smoothstep(clear, clear * AROUND_REACH, Math.tan(Math.abs(to - aim))) *
-        out.around *
+        walker.focus.around *
         AROUND_MOST;
       const away = awayAt(open * Math.cos(to - out.yaw));
       return smoothstep(0, 1, away + beside);
     });
     const through = doorway.filter((b) => b < 1);
     const goalFrame = stops[walker.goalIndex()].frame;
-    const goalSight = sightFrom(
+    const goalSight = goalFrom(
       { x: goalFrame.center[0], z: goalFrame.center[2], yaw: goalFrame.yaw },
       ex,
       ez,
@@ -273,6 +285,27 @@ export function trace(options: {
         goalSight !== null &&
         goalSight.angle < halfFov + Math.atan2(60, 2 * goalSight.distance) &&
         goalSight.angle > halfFov - Math.atan2(15, goalSight.distance),
+      empty: !shown && doorway.every((d) => d === 1),
+      goalOff: goalSight?.angle ?? null,
+      left: walker.state.route ? walker.state.route.length - walker.state.d : 0,
+      goalBlur:
+        goalSight !== null &&
+        goalSight.angle < halfFov - Math.atan2(15, goalSight.distance)
+          ? smoothstep(
+              0,
+              1,
+              awayAt(goalSight.distance * Math.cos(goalSight.angle)) +
+                smoothstep(
+                  walker.focus.clearCm / depth,
+                  (walker.focus.clearCm / depth) * AROUND_REACH,
+                  Math.tan(
+                    Math.min(1.5, Math.abs(wrapAngle(goalSight.yaw - aim))),
+                  ),
+                ) *
+                  walker.focus.around *
+                  AROUND_MOST,
+            )
+          : 0,
       goalSeen:
         goalSight !== null &&
         goalSight.angle < halfFov + Math.atan2(60, 2 * goalSight.distance),
@@ -292,8 +325,10 @@ export function trace(options: {
       goal: walker.goalIndex(),
       defocus: Math.max(blurAt(sharp[0]), blurAt(sharp[1])),
       dull: central ? Math.min(...inView) : 0,
-      focusX: spun ? -out.focus.x : out.focus.x,
-      focusZ: spun ? 2 * TURN_CENTER_Z - out.focus.z : out.focus.z,
+      focusX: spun ? -walker.focus.point.x : walker.focus.point.x,
+      focusZ: spun
+        ? 2 * TURN_CENTER_Z - walker.focus.point.z
+        : walker.focus.point.z,
       turned,
       flipped,
       roomFlipped,

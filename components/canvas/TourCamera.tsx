@@ -1,7 +1,7 @@
 "use client";
 
 import { useFrame, useThree } from "@react-three/fiber";
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three/webgpu";
 import { diag } from "@/lib/diag";
 import { playFootstep } from "@/lib/footsteps";
@@ -40,11 +40,13 @@ export default function TourCamera({
   pinned: boolean;
 }) {
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
+  // 絵の前に立っているときの、縦の画角（度）
+  const [standingFov] = useState(() => camera.fov);
   // stops が作り直されても、今いる作品から続ける
   const at = useRef(initialStop);
   const walker = useMemo(
-    () => createWalker(stops, at.current, sights),
-    [stops, sights],
+    () => createWalker(stops, at.current, sights, camera.aspect),
+    [stops, sights, camera],
   );
   const stopId = useTourStore((state) => state.stopId);
   const walking = useTourStore((state) => state.walking);
@@ -66,8 +68,18 @@ export default function TourCamera({
     right: new THREE.Vector3(),
   });
 
+  const setFov = useCallback(
+    (fov: number) => {
+      if (camera.fov === fov) return;
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    },
+    [camera],
+  );
+
   useLayoutEffect(() => {
     const index = at.current;
+    setFov(standingFov);
     tourRuntime.stopIds = stops.map((s) => s.id);
     tourRuntime.stillIds = stops.filter((s) => s.still).map((s) => s.id);
     tourRuntime.stopS = walker.path.stopS;
@@ -81,7 +93,7 @@ export default function TourCamera({
     tourRuntime.sharp = null;
     tourRuntime.backdrop.weight = 0;
     setUi({ stopId: stops[index].id, walking: false });
-  }, [stops, walker, setUi]);
+  }, [stops, walker, setUi, setFov, standingFov]);
 
   const look = () => {
     const { dir } = scratch.current;
@@ -131,6 +143,7 @@ export default function TourCamera({
 
   useFrame((_, frameDelta) => {
     const dt = Math.min(frameDelta, 0.1);
+    walker.setAspect(camera.aspect);
 
     // 次へ・戻る・作品の指定
     const { requests } = useTourStore.getState();
@@ -166,6 +179,8 @@ export default function TourCamera({
     );
     camera.lookAt(dir.add(camera.position));
     camera.rotateZ(out.roll);
+    // 縦長の画面では、歩く間だけ画角を広げる
+    setFov(standingFov + out.widen);
     if (out.footfall !== null)
       playFootstep(out.footfall, {
         x: camera.position.x,
@@ -177,13 +192,14 @@ export default function TourCamera({
     // 部屋は、このフレームの描画の前に回る（NextRoom.tsx）
     tourRuntime.s = walker.state.s;
     tourRuntime.roomTurned = walker.roomTurned();
-    tourRuntime.focus.copy(out.focus);
-    tourRuntime.sharp = out.arrived === null ? out.sharp : null;
-    tourRuntime.backdrop.distance = out.backdrop.distance;
+    const { focus } = walker;
+    tourRuntime.focus.copy(focus.point);
+    tourRuntime.sharp = out.arrived === null ? focus.sharp : null;
+    tourRuntime.backdrop.distance = focus.backdrop.distance;
     tourRuntime.backdrop.weight =
-      out.arrived === null ? out.backdrop.weight : 0;
-    tourRuntime.around.clearCm = out.clearCm;
-    tourRuntime.around.strength = out.around;
+      out.arrived === null ? focus.backdrop.weight : 0;
+    tourRuntime.around.clearCm = focus.clearCm;
+    tourRuntime.around.strength = focus.around;
     tourRuntime.approaching = out.approaching;
 
     if (out.arrived !== null) {

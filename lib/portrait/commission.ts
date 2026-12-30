@@ -86,12 +86,17 @@ async function readPainted(
 ): Promise<Blob> {
   if (!response.body) throw new CommissionError("failed");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let text = "";
+  // まだ改行が来ていない行の、届いた分。絵の行は 5MB を超えるので、届くたびに全体を調べ直さない
+  let pending: string[] = [];
   for (;;) {
     const { done, value } = await reader.read();
-    text += value ?? "";
-    const lines = text.split("\n");
-    text = lines.pop() ?? "";
+    const parts = (value ?? "").split("\n");
+    const lines: string[] = [];
+    for (const part of parts.slice(0, -1)) {
+      lines.push(pending.join("") + part);
+      pending = [];
+    }
+    pending.push(parts[parts.length - 1]);
     for (const line of lines) {
       let message: PortraitMessage;
       try {
@@ -103,10 +108,9 @@ async function readPainted(
       else if (message.type === "rejected")
         throw new CommissionError(message.reason);
       else {
-        const bytes = Uint8Array.from(atob(message.image), (c) =>
-          c.charCodeAt(0),
-        );
-        return new Blob([bytes], { type: "image/png" });
+        // 復号はブラウザに任せる（1 文字ずつ直すと、歩いている間の描画が 0.25 秒ほど止まる）
+        const file = await fetch(`data:image/png;base64,${message.image}`);
+        return file.blob();
       }
     }
     if (done) throw new CommissionError("failed");

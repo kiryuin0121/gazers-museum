@@ -6,7 +6,7 @@ import {
 } from "@/lib/portrait/protocol";
 import { findCostume } from "@/lib/server/portrait/costumes";
 import { paintVisitor } from "@/lib/server/portrait/generate";
-import { ProcessLimiter } from "@/lib/server/portrait/limits";
+import { clientOf, ProcessLimiter } from "@/lib/server/portrait/limits";
 import { type ImageFile, OpenAiError } from "@/lib/server/portrait/openai";
 import {
   portraitEnabled,
@@ -82,11 +82,11 @@ export async function POST(request: Request) {
   const photos = await readPhotos(form);
   if (!photos) return refuse(400, "photo");
 
-  const client =
-    request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "local";
+  const client = clientOf(request.headers.get("x-forwarded-for"));
   if (!(await checks.take(client))) return refuse(429, "limit");
 
   // 来館者が途中でやめたら、まだ始めていない描き直しは行わない
+  // （Vercel では、vercel.json の supportsCancellation を有効にしないと中止が届かない）
   const stop = new AbortController();
   const left = AbortSignal.any([request.signal, stop.signal]);
   const encoder = new TextEncoder();

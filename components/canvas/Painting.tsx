@@ -1,7 +1,6 @@
 "use client";
 
 import { useFrame, useThree } from "@react-three/fiber";
-import { useControls } from "leva";
 import { useEffect, useMemo, useRef } from "react";
 import {
   luminance,
@@ -31,7 +30,9 @@ import {
   type Painting as PaintingData,
 } from "@/lib/paintings";
 import { type FixedGaze, readParams } from "@/lib/params";
+import { useAdoptMaterial } from "@/lib/roomEnvironment";
 import { tourRuntime } from "@/lib/tour/runtime";
+import { useTuning } from "@/lib/tuning";
 import { createEyePainting } from "@/shaders/eyePainting";
 import { varnishedPanelNodes } from "@/shaders/varnishedPanel";
 import {
@@ -231,6 +232,7 @@ export function StillPainting({
     );
   }, [dissolve, orderMap]);
   const { width, height } = painting.physicalSizeCm;
+  const adopt = useAdoptMaterial();
   return (
     <mesh
       receiveShadow
@@ -239,6 +241,7 @@ export function StillPainting({
     >
       <planeGeometry args={[width, height]} />
       <meshPhysicalNodeMaterial
+        ref={adopt}
         colorNode={shadedColor}
         normalNode={finish.normalNode}
         roughnessNode={finish.roughnessNode}
@@ -251,6 +254,112 @@ export function StillPainting({
     </mesh>
   );
 }
+
+const GAZE_CONTROLS = {
+  k: {
+    label: "倍率 k",
+    // 段階 1 の判定: 物理的に正しい量（1）では「追ってこない」と感じ、2.5 で合格（2026-12-08）
+    value: 2.5,
+    min: 0,
+    max: 3,
+    step: 0.05,
+  },
+  faceScan: { label: "顔をなぞる", value: true },
+  blink: { label: "まばたき", value: true },
+  // 虹彩の中心が動ける横の範囲。段階 3 で求めた「形が崩れない範囲」（目の開いた範囲の中心から左右）に掛ける倍率
+  rangeScale: {
+    label: "横の範囲（倍率）",
+    // 端では虹彩が目頭・目尻で角ばるので、少し手前で止める（段階 4 の批評）
+    value: 0.85,
+    min: 0,
+    max: 2,
+    step: 0.05,
+  },
+  // 縦は、目の開いた範囲の中心から上下の px
+  rangeY: { label: "縦の範囲 px", value: 18, min: 0, max: 60, step: 1 },
+  // いちばん下を見たとき、上まぶたが下りる量 px（弧の形のまま下ろす）
+  lidLink: {
+    label: "まぶたの連動 px",
+    value: 8,
+    min: 0,
+    max: 30,
+    step: 1,
+  },
+  lidShadow: {
+    label: "まぶたの影",
+    // 下りたまぶたの縁のすぐ下に、細くやわらかい影（段階 4 の批評）
+    value: 0.15,
+    min: 0,
+    max: 0.6,
+    step: 0.05,
+  },
+};
+// 視線の動き（段階 7）。出発点は計画の「視線の動きの仕様」の文献の値
+const MOTION_CONTROLS = {
+  saccadeLatency: {
+    label: "サッカードの遅れ 秒",
+    value: DEFAULT_TUNING.saccadeLatency,
+    min: 0.05,
+    max: 0.5,
+    step: 0.01,
+  },
+  pursuitMaxDegPerSec: {
+    label: "追従の上限 度/秒",
+    value: DEFAULT_TUNING.pursuitMaxDegPerSec,
+    min: 5,
+    max: 60,
+    step: 1,
+  },
+  pursuitGain: {
+    label: "追従の割合",
+    value: DEFAULT_TUNING.pursuitGain,
+    min: 0,
+    max: 1.2,
+    step: 0.05,
+  },
+  microsaccadeRate: {
+    label: "マイクロサッカード 回/秒",
+    value: DEFAULT_TUNING.microsaccadeRate,
+    min: 0,
+    max: 4,
+    step: 0.1,
+  },
+  microsaccadeDeg: {
+    label: "マイクロサッカード 度",
+    value: DEFAULT_TUNING.microsaccadeDeg,
+    min: 0,
+    max: 1.5,
+    step: 0.05,
+  },
+  driftDeg: {
+    label: "漂い 度",
+    value: DEFAULT_TUNING.driftDeg,
+    min: 0,
+    max: 0.6,
+    step: 0.01,
+  },
+  blinkPerMinObserving: {
+    label: "まばたき 観察中 回/分",
+    value: DEFAULT_TUNING.blinkPerMinObserving,
+    min: 0,
+    max: 30,
+    step: 1,
+  },
+  blinkPerMinRest: {
+    label: "まばたき 安静時 回/分",
+    value: DEFAULT_TUNING.blinkPerMinRest,
+    min: 0,
+    max: 30,
+    step: 1,
+  },
+  vergenceTime: {
+    label: "輻輳の遅れ 秒",
+    value: DEFAULT_TUNING.vergenceTime,
+    min: 0.05,
+    max: 1.5,
+    step: 0.05,
+  },
+};
 
 // 絵の板。大きさは実寸（cm）で、中心が原点
 export default function Painting({
@@ -328,111 +437,8 @@ export default function Painting({
 
   const finish = usePaintingFinish(painting, frameLip);
 
-  const settings = useControls("視線（段階 4）", {
-    k: {
-      label: "倍率 k",
-      // 段階 1 の判定: 物理的に正しい量（1）では「追ってこない」と感じ、2.5 で合格（2026-12-08）
-      value: 2.5,
-      min: 0,
-      max: 3,
-      step: 0.05,
-    },
-    faceScan: { label: "顔をなぞる", value: true },
-    blink: { label: "まばたき", value: true },
-    // 虹彩の中心が動ける横の範囲。段階 3 で求めた「形が崩れない範囲」（目の開いた範囲の中心から左右）に掛ける倍率
-    rangeScale: {
-      label: "横の範囲（倍率）",
-      // 端では虹彩が目頭・目尻で角ばるので、少し手前で止める（段階 4 の批評）
-      value: 0.85,
-      min: 0,
-      max: 2,
-      step: 0.05,
-    },
-    // 縦は、目の開いた範囲の中心から上下の px
-    rangeY: { label: "縦の範囲 px", value: 18, min: 0, max: 60, step: 1 },
-    // いちばん下を見たとき、上まぶたが下りる量 px（弧の形のまま下ろす）
-    lidLink: {
-      label: "まぶたの連動 px",
-      value: 8,
-      min: 0,
-      max: 30,
-      step: 1,
-    },
-    lidShadow: {
-      label: "まぶたの影",
-      // 下りたまぶたの縁のすぐ下に、細くやわらかい影（段階 4 の批評）
-      value: 0.15,
-      min: 0,
-      max: 0.6,
-      step: 0.05,
-    },
-  });
-  // 視線の動き（段階 7）。出発点は計画の「視線の動きの仕様」の文献の値
-  const tuning = useControls("視線の動き（段階 7）", {
-    saccadeLatency: {
-      label: "サッカードの遅れ 秒",
-      value: DEFAULT_TUNING.saccadeLatency,
-      min: 0.05,
-      max: 0.5,
-      step: 0.01,
-    },
-    pursuitMaxDegPerSec: {
-      label: "追従の上限 度/秒",
-      value: DEFAULT_TUNING.pursuitMaxDegPerSec,
-      min: 5,
-      max: 60,
-      step: 1,
-    },
-    pursuitGain: {
-      label: "追従の割合",
-      value: DEFAULT_TUNING.pursuitGain,
-      min: 0,
-      max: 1.2,
-      step: 0.05,
-    },
-    microsaccadeRate: {
-      label: "マイクロサッカード 回/秒",
-      value: DEFAULT_TUNING.microsaccadeRate,
-      min: 0,
-      max: 4,
-      step: 0.1,
-    },
-    microsaccadeDeg: {
-      label: "マイクロサッカード 度",
-      value: DEFAULT_TUNING.microsaccadeDeg,
-      min: 0,
-      max: 1.5,
-      step: 0.05,
-    },
-    driftDeg: {
-      label: "漂い 度",
-      value: DEFAULT_TUNING.driftDeg,
-      min: 0,
-      max: 0.6,
-      step: 0.01,
-    },
-    blinkPerMinObserving: {
-      label: "まばたき 観察中 回/分",
-      value: DEFAULT_TUNING.blinkPerMinObserving,
-      min: 0,
-      max: 30,
-      step: 1,
-    },
-    blinkPerMinRest: {
-      label: "まばたき 安静時 回/分",
-      value: DEFAULT_TUNING.blinkPerMinRest,
-      min: 0,
-      max: 30,
-      step: 1,
-    },
-    vergenceTime: {
-      label: "輻輳の遅れ 秒",
-      value: DEFAULT_TUNING.vergenceTime,
-      min: 0.05,
-      max: 1.5,
-      step: 0.05,
-    },
-  });
+  const settings = useTuning("視線（段階 4）", GAZE_CONTROLS);
+  const tuning = useTuning("視線の動き（段階 7）", MOTION_CONTROLS);
   const setDebug = useDebugStore((state) => state.set);
   const debug = useMemo(() => readParams().debug, []);
   const lastDebugWrite = useRef(0);
@@ -444,7 +450,7 @@ export default function Painting({
     const widest = Math.max(...painting.eyes.map((e) => e.opening.radiusX));
     return painting.eyes.map((e) => e.opening.radiusX / widest);
   }, [painting]);
-  // 倍率 k: ?gazeK= → 絵ごとの値 → leva（既定 2.5）の順
+  // 倍率 k: ?gazeK= → 絵ごとの値 → 調整できる値（既定 2.5）の順
   const gazeK = useMemo(
     () => readParams().gazeK ?? painting.gazeK ?? null,
     [painting.gazeK],
@@ -619,6 +625,7 @@ export default function Painting({
     () => paintingEmissive(spot, finish, surface.colorNode),
     [spot, finish, surface],
   );
+  const adopt = useAdoptMaterial();
   // 描き直すたびに新しいノードにすると、裏でコンパイルした材質が使われず、いちばん重いシェーダーを組み立て直す
   const shadedColor = useMemo(
     () => surface.colorNode.mul(finish.lipShade),
@@ -630,6 +637,7 @@ export default function Painting({
     <mesh ref={mesh} receiveShadow>
       <planeGeometry args={[width, height]} />
       <meshPhysicalNodeMaterial
+        ref={adopt}
         colorNode={shadedColor}
         normalNode={finish.normalNode}
         roughnessNode={finish.roughnessNode}

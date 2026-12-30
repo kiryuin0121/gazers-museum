@@ -13,7 +13,8 @@ import {
 } from "three/webgpu";
 import { useDecodedTexture } from "@/lib/decodedTexture";
 import { useModel } from "@/lib/loadRetry";
-import { GREEN_MAN, type RailFrameMeta, railTextures } from "@/lib/railFrames";
+import { GREEN_MAN, RAIL_TEXTURES, type RailFrameMeta } from "@/lib/railFrames";
+import { useRoomEnvironment } from "@/lib/roomEnvironment";
 import {
   gildedMouldingNodes,
   regildedFrameNodes,
@@ -39,7 +40,7 @@ export default function RailFrame({
 }) {
   const { scene } = useModel(meta.file);
   const [colorMap, normalMap, aoMap] = useDecodedTexture(
-    railTextures(),
+    RAIL_TEXTURES,
     (textures) => {
       textures.forEach((texture, i) => {
         texture.flipY = false; // glTF の UV に合わせる
@@ -124,6 +125,8 @@ export default function RailFrame({
     },
     [materials],
   );
+
+  useRoomEnvironment(Object.values(materials));
 
   const frame = useMemo(() => {
     const clone = scene.clone(true);

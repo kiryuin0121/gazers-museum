@@ -15,7 +15,7 @@ import {
   vec3,
 } from "three/tsl";
 import type { Node } from "three/webgpu";
-import { Color, Vector3 } from "three/webgpu";
+import { Color, Vector2, Vector3 } from "three/webgpu";
 
 // 焼き込みの光（段階 5a）。展示室の絵はそれぞれスポットライトに照らされているが、
 // 本物の光源（three.js のライト）は増やすほど、すべての材質の計算が重くなる。
@@ -33,6 +33,9 @@ export type VirtualSpot = {
   color: string;
 };
 
+const coneOf = ({ angle, penumbra }: VirtualSpot) =>
+  new Vector2(Math.cos(angle), Math.cos(angle * (1 - penumbra)));
+
 // 値を後から変えられる（材質を作り直さない）スポットライト。同じ形の材質はシェーダーを共有する
 export function spotUniforms(spot: VirtualSpot) {
   const direction = new Vector3(...spot.target)
@@ -41,8 +44,8 @@ export function spotUniforms(spot: VirtualSpot) {
   return {
     position: uniform(new Vector3(...spot.position)),
     direction: uniform(direction),
-    coneCos: uniform(Math.cos(spot.angle)),
-    penumbraCos: uniform(Math.cos(spot.angle * (1 - spot.penumbra))),
+    // 円錐の縁と、ぼけ始めの角度の cos
+    cone: uniform(coneOf(spot)),
     // 色 × 強さ（リニア）
     radiance: uniform(new Color(spot.color).multiplyScalar(spot.intensity)),
   };
@@ -59,8 +62,8 @@ export function spotIrradiance(
   const distanceSq = dot(toLight, toLight);
   const l = toLight.normalize();
   const cone = smoothstep(
-    spot.coneCos,
-    spot.penumbraCos,
+    spot.cone.x,
+    spot.cone.y,
     dot(l.negate(), spot.direction),
   );
   const nDotL = max(dot(normal, l), 0);
@@ -137,8 +140,7 @@ export function setSpotUniforms(
     .set(...spot.target)
     .sub(target.position.value)
     .normalize();
-  target.coneCos.value = Math.cos(spot.angle);
-  target.penumbraCos.value = Math.cos(spot.angle * (1 - spot.penumbra));
+  target.cone.value.copy(coneOf(spot));
   target.radiance.value.set(spot.color).multiplyScalar(spot.intensity * scale);
 }
 

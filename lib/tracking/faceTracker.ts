@@ -87,6 +87,9 @@ type Point = { x: number; y: number };
 // 端末の種類だけでは古い PC・新しいスマホを見分けられないので、実際のフレームの時間で決め、端末の種類は始めの値にする）
 const RATE_HIGH = 30;
 const RATE_LOW = 15;
+// 顔が写っていない間の回数と、そこまで下げるまでの時間（ms）
+const RATE_AWAY = 4;
+const AWAY_AFTER_MS = 2000;
 // フレームの時間（ならした値）がこれを超えた状態が続いたら下げる（ms）
 const SLOW_FRAME_MS = 20;
 const SLOW_HOLD_MS = 2000;
@@ -119,6 +122,7 @@ export class FaceTracker {
   } | null = null;
   private sentAt = 0;
   private startedAt = 0;
+  private lastFaceAt = 0;
   private lastSourceTime = -1;
   private nextSendAt = 0;
   private rate = RATE_HIGH;
@@ -164,6 +168,10 @@ export class FaceTracker {
     trackerStats.rate = this.rate;
     this.fakeSource = await this.loadFakeSource();
     this.throwIfStopped();
+    // カメラの許可は、推論の準備（約 19MB の読み込み）を待たずに求める。押してから許可の画面が出るまで、間を空けない
+    const camera = this.fakeSource ? null : this.openCamera();
+    // 断られたら、推論の準備を待たずに終える
+    camera?.catch((error) => this.abort(error));
     diag("推論: Worker を作る");
     const worker = new Worker(new URL("./faceWorker.ts", import.meta.url), {
       type: "module",
@@ -195,33 +203,37 @@ export class FaceTracker {
     worker.onmessage = (event) => this.receive(event.data);
     worker.onerror = () => this.onLost();
 
-    if (!this.fakeSource) {
-      diag("カメラ: 許可を求める（getUserMedia）");
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: "user",
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-        },
-        audio: false,
-      });
-      // 許可を待つ間に止められていたら、届いた映像もすぐに止める
-      if (this.stopped) this.stop();
-      this.throwIfStopped();
-      diag("カメラ: 許可された");
-      for (const track of this.stream.getTracks())
-        track.addEventListener("ended", () => this.onLost());
-      this.video.srcObject = this.stream;
-      this.video.muted = true;
-      this.video.playsInline = true;
-      await this.video.play();
-      this.throwIfStopped();
-      diag("カメラ: 映像の再生を始めた");
-    }
+    await camera;
+    this.throwIfStopped();
 
     this.running = true;
     this.startedAt = performance.now();
+    this.lastFaceAt = this.startedAt;
     requestAnimationFrame(this.loop);
+  }
+
+  private async openCamera() {
+    diag("カメラ: 許可を求める（getUserMedia）");
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: "user",
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+      },
+      audio: false,
+    });
+    // 許可を待つ間に止められていたら、届いた映像もすぐに止める
+    if (this.stopped) this.stop();
+    this.throwIfStopped();
+    diag("カメラ: 許可された");
+    for (const track of this.stream.getTracks())
+      track.addEventListener("ended", () => this.onLost());
+    this.video.srcObject = this.stream;
+    this.video.muted = true;
+    this.video.playsInline = true;
+    await this.video.play();
+    this.throwIfStopped();
+    diag("カメラ: 映像の再生を始めた");
   }
 
   stop() {
@@ -285,7 +297,8 @@ export class FaceTracker {
     }
     this.busy = true;
     this.sentAt = performance.now();
-    this.nextSendAt = now + 1000 / this.rate;
+    const away = this.sentAt - this.lastFaceAt > AWAY_AFTER_MS;
+    this.nextSendAt = now + 1000 / (away ? RATE_AWAY : this.rate);
     try {
       const bitmap = await createImageBitmap(source);
       this.worker?.postMessage(
@@ -329,6 +342,7 @@ export class FaceTracker {
       this.onResult(null, true);
       return;
     }
+    this.lastFaceAt = t;
     this.frameSize = { width: data.width, height: data.height };
     const lm: Point[] = [];
     for (let i = 0; i < data.points.length; i += 2)

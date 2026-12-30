@@ -1,7 +1,7 @@
 "use client";
 
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { uniform } from "three/tsl";
 import type {
   Group,
@@ -27,6 +27,7 @@ import {
 import { findPainting } from "@/lib/paintings";
 import { costumeFiles, costumes } from "@/lib/portrait/costume";
 import { findRailFrame } from "@/lib/railFrames";
+import { RoomEnvironment } from "@/lib/roomEnvironment";
 import { type MonaLisaFrame, placeHangings } from "@/lib/roomLayout";
 import { placeSconces } from "@/lib/sconces";
 import { tourRuntime } from "@/lib/tour/runtime";
@@ -179,7 +180,20 @@ export function NextRoom({
   );
   // 部屋の環境の映り込みも、部屋と一緒に回す（回さないと、向きが入れ替わる瞬間に照りが変わる）。
   // 環境は部屋の材質ごとに持たせる。ブラケットの材質は展示室と共有なので、そのまま
-  const reflective = useRef<MeshStandardNodeMaterial[]>([]);
+  const reflective = useRef(new Set<MeshStandardNodeMaterial>());
+  const adopt = useCallback(
+    (material: MeshStandardNodeMaterial) => {
+      material.envMap = environment;
+      material.envMapIntensity = variant.environment;
+      material.envMapRotation.y = tourRuntime.roomTurned ? Math.PI : 0;
+      material.needsUpdate = true;
+      reflective.current.add(material);
+      return () => {
+        reflective.current.delete(material);
+      };
+    },
+    [environment, variant.environment],
+  );
   useEffect(() => {
     const found = new Set<MeshStandardNodeMaterial>();
     room.current?.traverse((object) => {
@@ -187,13 +201,11 @@ export function NextRoom({
       if (material?.isMeshStandardNodeMaterial && !material.userData.shared)
         found.add(material);
     });
-    for (const material of found) {
-      material.envMap = environment;
-      material.envMapIntensity = variant.environment;
-      material.needsUpdate = true;
-    }
-    reflective.current = [...found];
-  }, [environment, variant.environment]);
+    const leave = [...found].map(adopt);
+    return () => {
+      for (const done of leave) done();
+    };
+  }, [adopt]);
   // TourCamera（優先度 0）が位置と向きを決めた後、描画（優先度 1）の前に、同じフレームの中で回す
   useFrame(() => {
     const turned = tourRuntime.roomTurned;
@@ -209,50 +221,53 @@ export function NextRoom({
   }, 0.5);
 
   return (
-    // 隣の部屋は、この部屋の物を描いた後に描く（入口の外は壁に隠れる所が多く、先に描くと隠れる画素まで重い壁紙の計算をする）。
-    // three.js は group ごとに順番を上書きするので、壁と床のすぐ上の group に付ける
-    <group ref={room} position={[0, 0, TURN_CENTER_Z]}>
-      <group position={[0, 0, -TURN_CENTER_Z]} renderOrder={1}>
-        <Sconces sconces={sconces} />
-        {NEXT_ROOM_WALLS.map((wall, i) => (
-          <RoomWall
-            key={wall.id}
-            wall={wall}
-            textures={textures}
-            layout={layouts[i]}
-            variant={variant}
-            doorway={NEXT_ROOM_DOORWAYS.includes(wall.id)}
-          />
-        ))}
-        <Trim walls={NEXT_ROOM_WALLS} doorways={NEXT_ROOM_DOORWAYS} />
-        {placed.map((p, i) => (
-          <WallMounted key={p.hanging.id} placed={p}>
-            {/* 初めの位置からは見えないので、展示室が出てから読む */}
-            <HungPicture
-              hanging={p.hanging}
-              spot={spots[i]}
-              deferImage={p.hanging.id !== activeStop}
-              rail={p.rail}
-              {...(p.hanging.id === VISITOR_FRAME_ID
-                ? {
-                    eyePainting: visitor?.painting ?? null,
-                    reveal,
-                    onBroken: giveUp,
-                  }
-                : {})}
+    // 後から載る物（額縁、目が動く絵、来館者の肖像）の材質も、この部屋の環境に入れる（lib/roomEnvironment.ts）
+    <RoomEnvironment value={adopt}>
+      {/* 隣の部屋は、この部屋の物を描いた後に描く（入口の外は壁に隠れる所が多く、先に描くと隠れる画素まで重い壁紙の計算をする）。
+    three.js は group ごとに順番を上書きするので、壁と床のすぐ上の group に付ける */}
+      <group ref={room} position={[0, 0, TURN_CENTER_Z]}>
+        <group position={[0, 0, -TURN_CENTER_Z]} renderOrder={1}>
+          <Sconces sconces={sconces} />
+          {NEXT_ROOM_WALLS.map((wall, i) => (
+            <RoomWall
+              key={wall.id}
+              wall={wall}
+              textures={textures}
+              layout={layouts[i]}
+              variant={variant}
+              doorway={NEXT_ROOM_DOORWAYS.includes(wall.id)}
             />
-          </WallMounted>
-        ))}
-        <mesh
-          rotation={[-Math.PI / 2, 0, 0]}
-          position={[0, FLOOR_Y, TURN_CENTER_Z]}
-        >
-          <planeGeometry args={[NEXT_ROOM.width, NEXT_ROOM.depth]} />
-          <FloorMaterial nodes={floor.nodes} />
-        </mesh>
-        <Ceiling size={NEXT_ROOM} centerZ={TURN_CENTER_Z} />
+          ))}
+          <Trim walls={NEXT_ROOM_WALLS} doorways={NEXT_ROOM_DOORWAYS} />
+          {placed.map((p, i) => (
+            <WallMounted key={p.hanging.id} placed={p}>
+              {/* 初めの位置からは見えないので、展示室が出てから読む */}
+              <HungPicture
+                hanging={p.hanging}
+                spot={spots[i]}
+                deferImage={p.hanging.id !== activeStop}
+                rail={p.rail}
+                {...(p.hanging.id === VISITOR_FRAME_ID
+                  ? {
+                      eyePainting: visitor?.painting ?? null,
+                      reveal,
+                      onBroken: giveUp,
+                    }
+                  : {})}
+              />
+            </WallMounted>
+          ))}
+          <mesh
+            rotation={[-Math.PI / 2, 0, 0]}
+            position={[0, FLOOR_Y, TURN_CENTER_Z]}
+          >
+            <planeGeometry args={[NEXT_ROOM.width, NEXT_ROOM.depth]} />
+            <FloorMaterial nodes={floor.nodes} />
+          </mesh>
+          <Ceiling size={NEXT_ROOM} centerZ={TURN_CENTER_Z} />
+        </group>
       </group>
-    </group>
+    </RoomEnvironment>
   );
 }
 

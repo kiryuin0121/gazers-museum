@@ -27,7 +27,7 @@ export const FOCUS_RATE = 11;
 // 合焦面から離れて最もぼけるまでの距離（cm）。
 // 遠くを見ているときは、同じ 1m の違いでもぼけ方が小さい（目もレンズも同じ）ので、合焦する距離に合わせて広げる
 const BLUR_RANGE_CM = 250;
-const RANGE_GROWTH = 1.1;
+const RANGE_GROWTH = 1.5;
 // 見ている所は、ピント合わせが追いつくまでの間も、最もぼける距離の 1/5 より手前に置く
 const SHARP_MARGIN = 5;
 // 奥の部屋のさらに先は、最もぼける距離のこの分の 1 に置く（絵柄が読める、弱いぼけ）
@@ -89,6 +89,37 @@ export function sightFrom(
     distance,
     angle: Math.abs(wrapAngle(Math.atan2(dx, dz) - yaw)),
   };
+}
+
+// 出入り口越しの作品は、中心がこれだけ柱から離れて見えてから見つける（cm、作品の所で測って）。
+// 柱に隠れて端しか見えない間は、見つめる物が画面に無くなる
+const JAMB_HIDES_CM = 15;
+
+// 行く先の作品の、目の位置からの向き（部屋の座標）と距離（cm）、頭の向きからの角度。
+// 隣の部屋にあっても、出入り口越しに見えていれば見えているとみなす。見えなければ null
+export function goalFrom(
+  goal: Sight,
+  x: number,
+  z: number,
+  yaw: number,
+  roomTurned: boolean,
+): { yaw: number; distance: number; angle: number } | null {
+  const turned = goal.z > NEAR_SILL_Z && roomTurned;
+  const dx = (turned ? -goal.x : goal.x) - x;
+  const dz = (turned ? 2 * TURN_CENTER_Z - goal.z : goal.z) - z;
+  const distance = Math.hypot(dx, dz);
+  const facing = goal.yaw + (turned ? Math.PI : 0);
+  if (-(dx * Math.sin(facing) + dz * Math.cos(facing)) < 0.2 * distance)
+    return null;
+  // 部屋の間の壁を、開口の中で抜けるか（壁の厚みの両側で見る）
+  if (goal.z > NEAR_SILL_Z !== z > NEAR_SILL_Z)
+    for (const side of [-0.5, 0.5]) {
+      const u = (NEAR_SILL_Z + side * WALL_THICKNESS_CM - z) / dz;
+      if (u > 0 && u < 1 && Math.abs(x + dx * u) > OPEN - JAMB_HIDES_CM * u)
+        return null;
+    }
+  const to = Math.atan2(dx, dz);
+  return { yaw: to, distance, angle: Math.abs(wrapAngle(to - yaw)) };
 }
 
 // 視線の近くにある絵は、当たっている壁と一緒に鮮明に見せる（壁紙だけが鮮明な瞬間を作らない）。
@@ -255,7 +286,7 @@ export function backdropAhead(
 }
 
 // 頭の向き yaw と、見たい向き want から、目の向き
-// most: 画面の外を見ないための上限（stops.ts の gazeAngle）
+// most: 画面の外を見ないための上限（stops.ts の screenView の gazeAngle）
 export function eyeYaw(yaw: number, want: number, most: number): number {
   const lead = wrapAngle(want - yaw);
   const limit = Math.min(EYE_LEAD, most);

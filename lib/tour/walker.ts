@@ -1,134 +1,122 @@
 import { Vector3 } from "three/webgpu";
 import { DOORWAY, FLOOR_Y, VIEWER_EYE_HEIGHT_CM } from "@/lib/galleryRoom";
 import { FAR_SILL_Z, NEAR_SILL_Z } from "@/lib/nextRoom";
+import { createFocus } from "./focus";
 import { advanceGait, footfallForce, gaitPose, heelLanded } from "./gait";
+import { goalFrom, type Sight } from "./gaze";
 import {
-  backdropAhead,
-  CLEAR_ANGLE,
-  doorAhead,
-  eyeYaw,
-  FOCUS_RATE,
-  noticed,
-  type Sight,
-  sightFrom,
-  wallDistance,
-} from "./gaze";
-import { advanceHead, bank, eyeShift, type HeadTurn, turnSteps } from "./head";
-import { planHeading } from "./heading";
-import { AHEAD_CM, createTourLook } from "./look";
+  advanceHead,
+  bank,
+  eyeShift,
+  GAIN,
+  type HeadTurn,
+  turnSteps,
+} from "./head";
 import { mod, smoothstep, springStep, wrapAngle } from "./motion";
 import { buildTourPath, turnPoint } from "./path";
-import { planRoute, type Route } from "./route";
-import type { TourStop } from "./stops";
+import { indexAt, planRoute, type Route, WALK_SPEED } from "./route";
+import { STANDING_FOV_DEG, screenView, type TourStop } from "./stops";
 
 // 作品から作品へ歩く視点の計算（描画に依存しない。tools/tour/ で、画面を使わずに調べられる）。
-// 一周の道筋（lib/tour/path.ts）に沿って歩く。計算は途中で回らない一続きの座標で行い、最後に部屋の座標に直す
-// - 加速・減速のある歩き。止まる位置にぴったり止まる
-// - 見る点を体より先に進め（lib/tour/look.ts）、歩き出すときに、着くまでの頭の向きを決める（lib/tour/heading.ts）。
-//   頭は、体ごと向きを変えるときの速さで追う（lib/tour/head.ts）
-// - 頭は上下に振らない。目の高さから次の絵の高さへ、着くまでにゆっくり移すだけ
-// - ピントは、いま視線が当たっている所に合わせる（lib/tour/gaze.ts）
-// - 毎回の揺らぎは、道筋の横のずれ、速さ、視線の先行だけ
-// - 移動中にもう一度「次へ」で止まらずその先へ。逆向きなら、振り返って戻る
+// 計算は途中で回らない一続きの座標で行い、最後に部屋の座標に直す（lib/tour/path.ts）
+// - 歩き出すときに、行く先までの線を 1 本引く（lib/tour/route.ts）。体はその線に沿って、進みながら向きを変える
+// - 頭は、線の少し先を見る。着く手前では、先が作品になる。頭だけの動きは無い
+// - 上下の向きは、着くまでに 1 回、次の絵を見る角度へゆっくり移すだけ
+// - ピントは、いま視線が当たっている所に合わせる（lib/tour/focus.ts）
+// - 移動中にもう一度「次へ」で止まらずその先へ。逆向きなら、回り込んで戻る
 
 const { PI } = Math;
 const rad = PI / 180;
 
-// 歩く速さ（cm/s）と、加速・減速の強さ（cm/s²）
-const WALK_SPEED = 80;
+// 加速・減速の強さ（cm/s²）
 const ACCEL = 45;
 // 止まるとき: 最後の 2〜3 歩で体重を受け止め、速さがなめらかに 0 になる（平均の減速、cm/s²）
-const DECEL = 28;
+const DECEL = 25;
+// 曲がりきれる速さのこの倍より速ければ、強く減速する（cm/s²）
+const SHARP_FROM = 1.3;
+const SHARP_DECEL = 130;
 // 加速の変わり方をならす（1 秒あたり。急に踏み出さない）
 const ACCEL_SMOOTH = 5;
-// 毎回の揺らぎ: 速さ ±8%、道筋の横のずれ ±25cm、視線の先行 ±15%
+// 毎回の違い: 速さ ±8%（道筋の違いは lib/tour/route.ts）
 const SPEED_JITTER = 0.08;
-const LATERAL_CM = 25;
-const LEAD_JITTER = 0.15;
-// 見る点を、体の位置より先に進める長さ（cm）
-const LOOK_LEAD_CM = 150;
-// 頭の向きの計画（lib/tour/heading.ts）の点の間隔（cm）
-const PLAN_STEP_CM = 5;
-// 歩いている間、進む向きを視線に混ぜる割合（最大）
-// （0.3 だと、壁を見たまま 65° ずれた向きへ普段の速さで進み、横歩きに見えた。2026-12-29）
-const HEADING_MIX = 0.6;
-// 上下の向きは、歩き出したときの角度から、着く作品を見る角度へ、歩く間に 1 回だけ移す。
-// 途中で上や下を向く動きは入れない（2026-12-30 に不合格）。始めの動きを受け継ぐ速さ（1 秒あたり）
-const PITCH_OMEGA = 4;
-// 歩き出し: 先に頭と体を行く先へ向け、それから歩き出す。体重を前へ移して速さを上げ始める時刻と、普通に踏み出せる時刻（秒）
-const SET_OFF_S: [number, number] = [0.12, 1.05];
-// 歩き出す前に、行く先へ向き始めて、向きの計画をそのまま追うようになるまでの時間（秒）
-const TURN_LOOK_S = 0.9;
+// 頭が見る、線の先までの距離（cm）。線が終わる先は、作品の中心へ続く
+const LOOK_AHEAD_CM = 200;
+// 隣の部屋から出るときは、戸口の先まで見る（足す距離、cm）。斜めにくぐるので、線の先だけを見ていると、
+// くぐった先の部屋の角へ向いてから、行く先へ振り戻す。敷居をまたいでから元に戻す区間（cm）
+const LOOK_OUT_CM = 250;
+const LOOK_OUT_UNTIL_CM: [number, number] = [-50, 500];
+// 行く先の作品が、頭の向きからこの角度（ラジアン）の内に見えたら（目の端に入れば気づく）、画面の外へ逃がさない。
+// 見つけた作品から目を離して線の先を見ると、部屋の内側へ振れてから戻る動きになる
+const SPOTTED = 60 * rad;
+// 同じ部屋の中を壁沿いに遠くの作品へ歩くとき（この長さ、cm より長い線）は、頭を壁の側へこの角度（ラジアン。
+// 横長の画面と縦長の画面）だけ寄せ、途中の絵を見ながら歩く。進む先を見ると、遠くの行く先が真ん中に映り続け、
+// 着くまでの 8〜10 秒がズームに見える。行く先の作品は、画面に入ってきたら捉える
+const BY_WALL_FROM_CM = 600;
+const BY_WALL: [number, number] = [25 * rad, 40 * rad];
+const BY_WALL_UNTIL_CM: [number, number] = [100, 400];
+const SPOTTED_BY_WALL: [number, number] = [45 * rad, 35 * rad];
+// 歩く間、行く先の作品が画面の真ん中から離れていてよい幅は、横の画角の半分からこの角度（ラジアン）を引いた分。
+// 縦長の画面では 0 になり、いつも真ん中に捉える（狭い画面で離すと、見ている物が端で切れ、首を振ったように見える）。
+// 額縁の端が、画面のこの割合より外へ出る分も狭める
+const OFF_CENTER_FROM = 20 * rad;
+const FRAME_WITHIN = 0.85;
+// 真ん中から少し離れていてもよいのは、着くまでの残りがこの距離（cm）まで。近づくにつれて正面に捉える
+const CENTER_GOAL_CM: [number, number] = [120, 520];
+// 縦長の画面で画角を広げる時間（歩き出してからの秒。見ていた絵から向きを変える間に広げ、絵が縮んで見えないように
+// する）、変わる速さ（1 秒あたり）、戻し始める、着くまでの残りの距離（cm）
+const WIDEN_S: [number, number] = [0.35, 1.5];
+const WIDEN_RATE = 5;
+const WIDEN_BACK_CM = 700;
+// 見つけてから、頭が向くまでの早さ（1 秒あたり）
+const TURN_TO_GOAL_RATE = 4;
+// 作品を通り越して線の先を見るときに、OFF_CENTER_FROM の幅を狭める割合
+const PAST_GOAL = 0.3;
+// 作品の向きの変わる速さをならす速さ（1 秒あたり）
+const GOAL_RATE_FOLLOW = 6;
+// 体ごと作品へ向き直る間の、着くまでの残りの距離（cm）
+const FACE_GOAL_CM: [number, number] = [30, 180];
+// 歩き出しに、体重を前へ移して速さを上げ始める時刻と、普通に踏み出せる時刻（秒）
+const SET_OFF_S: [number, number] = [0.05, 1];
+// 歩き出しに、見ていた絵から線の先へ目を移し終えるまでの時間（秒）
+const LOOK_AWAY_S = 1.9;
+// 毎回の違い（±。いつも同じ間で向き直らない）と、歩いている途中で行く先を変えたときの時間（秒）
+const LOOK_AWAY_JITTER = 0.25;
+const LOOK_AWAY_MOVING_S = 1.1;
 // 歩き出しの歩の進み: 両足で立った所から踏み出し、最初のかかとが着くまで
 const FIRST_STEP_PHASE = 0.4;
-// 敷居へ向かうときと、引き返すとき: 足を踏み替えて体を回しながら、もう歩き出している。
-// 歩く速さは、頭の向きと進む向きのずれで決める。体重を移し始める時刻と、踏み出せる時刻（秒）
-const TURN_SET_OFF_S: [number, number] = [0.15, 1.1];
-// 普段の速さで歩けるずれと、横や後ろへの小さな歩でしか進めないずれ（ラジアン）、そのときの速さの割合
-const TURN_ALIGNED: [number, number] = [25 * rad, 78 * rad];
-const TURN_STEP_PACE = 0.3;
-// 絵を見ながら横へ歩くときに、遅くなり始めるずれと、遅くなりきるずれ（ラジアン）、遅くなる割合
-const SIDEWAYS: [number, number] = [35 * rad, 82 * rad];
-const SIDEWAYS_SLOW = 0.6;
-// 歩き出しから効かせ始める・効かせきる時間（秒）。遅く効かせると、一度速まってから落ち、足が止まって見える
-const SIDEWAYS_FROM_S: [number, number] = [0.2, 0.8];
-// 行く先の作品が一度この角度（ラジアン）の内に入ったら、着くまで見失わない（stops.ts の holdAngle）。
-// 進む向きを優先すると、見つけた絵が画面の端で切れ、着く間際に大きく向き直ることになる。
-// 見つけたときの角度から holdAngle までは、この距離（cm）を歩く間に寄せる
-const FOUND_GOAL = 24 * rad;
-// 縦長の画面では、見えてから寄せ始めたのでは間に合わないので、この分（ラジアン）だけ早く見つける
-const FOUND_WIDER = 12 * rad;
-const HOLD_IN_CM = 150;
-// 頭が、決めた向きに遅れて付いていく時間（秒）と、縦長の画面とみなす、視線の上限の角度（ラジアン。stops.ts の gazeAngle）
-const HEAD_LAG_S = 0.3;
-const NARROW_VIEW: [number, number] = [10 * rad, 16 * rad];
-// 頭の向きからこの角度（ラジアン）の内に行く先の作品が入ると、目を移し始める。移す速さ（1 秒あたり）
-const SPOT_GOAL: [number, number] = [26 * rad, 44 * rad];
-const ON_GOAL_RATE = 4;
-// 敷居の開口越しに、作品がほぼ全部見える幅（開口の中心から、cm）
-const SEEN_THROUGH_CM = DOORWAY.width / 2 - 20;
+// 上下の向きを変え始めるときに、始めの動きを受け継ぐ速さ（1 秒あたり）
+const PITCH_OMEGA = 4;
 // その場で踏み替えるときの体の揺れを、歩く速さに直した値（cm/s。1 秒に 1.5 歩踏み替えるとき）
 const TURN_SWAY_SPEED = 48;
 const TURN_SWAY_STEPS = 1.5;
 // 目の位置の基準を、立ち止まる向きへ移す区間の長さ（着くまでの残り、cm）。
 // 時間で追うと、始めた所で速度が段になり、体が一瞬横へ滑って見えた（2026-12-30）
 const EYE_REF_WITHIN_CM = 450;
-// 曲がりを見る先の距離、普段の速さで回れる半径、止まる作品の手前で見るのをやめる距離（cm）
-const BEND_AHEAD_CM = 24;
-const BEND_RADIUS_CM = 130;
-const BEND_FROM_TARGET_CM = 200;
 // 曲がりきれる速さ（lib/tour/route.ts）を、これだけ先の所で見る（秒。速さは少し遅れて変わる）
 const PACE_AHEAD_S = 0.35;
+// これより速ければ、行く先を変えたときに、歩いている向きから線を引き直す（cm/s）
+const MOVING_SPEED = 30;
 // 目が動き出す、次の作品までの残りの距離（cm）
 const AWAKE_WITHIN_CM = 300;
-// 歩く線に沿わない勢い（近寄る途中や、引き返すときの横への流れ）を消す時間（秒）: 最短と、速さ（cm/s）あたり
+// 歩く線に沿わない勢い（近寄る途中の流れ）を消す時間（秒）: 最短と、速さ（cm/s）あたり
 const CARRY_S = 0.8;
+// 線を引き直したときの、歩の揺れの差を消す時間（秒）
+const SWAY_CARRY_S = 0.7;
 const CARRY_S_PER_SPEED = 0.03;
-// 敷居へ向かう間は、出入り口の向こうと、その周りの壁の両方を鮮明に見せる（PEER_AT は 2 つの間のピントの位置）。
-// 向こうだけに合わせると鮮明な所が小さな出入り口の中だけになり、壁だけに合わせると行く先がぼける。
-// 近づくと、向こうの部屋だけに目を移す: 移し始める・移し終える、敷居までの距離（cm）
-const PEER_AT = 0.4;
-const PEER_IN_CM: [number, number] = [420, 250];
-// 視線が出入り口に入ったとき、向こうの部屋へ合わせていく速さ（1 秒あたり）
-const BEYOND_RATE = 6;
-// 近くの絵へ目を留める速さ（1 秒あたり）
-const PICTURE_RATE = 13;
-// 鮮明に見える広さが変わる速さ（1 秒あたり）
-const CLEAR_RATE = 5;
 
 // 隣の部屋を回してよいのは、敷居が画面に入っていないとき（視線からこの角度の外。ラジアン）。
 // 敷居の手前のこの距離（cm）までに回せなければ、そこで回す
 const SILL_UNSEEN = 58 * rad;
 const TURN_ROOM_BY_CM = 110;
+// くぐる敷居がこれより遠ければ、見えていても回せる（cm）
+const SILL_COPY_CM = 480;
+// 敷居をまたいでいる間（cm）は回さない
+const IN_SILL_CM = 60;
+const SETTLED_S = 0.8;
 // 隣の部屋の作品の前では、部屋をいつもの向きにしておく。戻し始める、着くまでの残りの距離（cm）
 const SETTLE_ROOM_CM = 60;
 // 2 枚の間を歩いているとみなす、敷居からの距離（cm。敷居の上で引き返したときは、部屋を回さない）
 const BESIDE_FROM_SILL_CM = 200;
-
-// 距離の逆数 from を to へ割合 k だけ寄せる。差ではなく比で寄せる（近い壁から遠い部屋へ目を移すとき、
-// 差で寄せると、着く間際だけ極端に遅くなり、画面全体がぼけたままになる）
-const approach = (from: number, to: number, k: number) =>
-  from * (to / from) ** k;
 
 type Point = { x: number; z: number };
 
@@ -150,12 +138,15 @@ export function createWalker(
   initialStop: number,
   // 壁の絵（視線の近くにある絵に、目を留める）
   sights: Sight[],
+  // 画面の横 ÷ 縦（後から setAspect で変えられる）
+  aspect: number,
   rand: () => number = Math.random,
 ) {
   const eyeY = FLOOR_Y + VIEWER_EYE_HEIGHT_CM;
-  const n = stops.length;
   const path = buildTourPath(stops);
-  const lookAt = createTourLook(stops, path);
+  const focus = createFocus(sights);
+  let view = screenView(aspect);
+  let viewAspect = aspect;
   const { stopS, length } = path;
 
   const w = {
@@ -169,9 +160,6 @@ export function createWalker(
     v: 0,
     a: 0,
     speed: WALK_SPEED,
-    lead: LOOK_LEAD_CM,
-    // 作品と作品の間ごとの、道筋の横のずれ（cm）
-    lateral: stops.map(() => 0),
     pitch: 0,
     pitchRate: 0,
     // 目の位置の弧（lib/tour/head.ts）の基準にする頭の向き（床の上のベクトル）
@@ -181,27 +169,37 @@ export function createWalker(
     // 体の位置（揺れと、頭を回した分を含まない。一続きの座標）と、その速度
     point: new Vector3(),
     velocity: { x: 0, z: 0 },
-    // 立ち止まった所から歩き出した位置（弧長）と時刻
-    from: 0,
+    // 立ち止まった所から歩き出した時刻
     setOffAt: Number.NEGATIVE_INFINITY,
+    // 見ながら歩く壁が、進む向きのどちら側にあるか（1・-1。壁を見ずに歩くなら 0）
+    wallSide: 0,
+    // 隣の部屋から出る敷居の、線の上の位置（cm。出ないなら null）
+    leaving: null as number | null,
     // 歩き出したときに持っていた、高さのずれ・傾き（消していく）
     carryY: 0,
     carryRoll: 0,
     // 線を引いた時刻に持っていた、線に沿わない速度（消していく）
     carryV: { x: 0, z: 0 },
     routeAt: 0,
-    // 向きが合うまで、歩く速さを抑えている間 true。ずれは、頭の向きと進む向きの差（ラジアン）
-    aligning: false,
-    misaligned: PI,
-    // 前のフレームにいた区間（後ろの作品の番号）
-    leg: -1,
+    // 歩の揺れ（体の位置からの、目の位置のずれ）と、線を引き直したときに跳んだ分（消していく）
+    sway: new Vector3(),
+    carrySway: null as Vector3 | null,
+    swayFrom: new Vector3(),
     // 一続きの座標が部屋の座標から回っているか、隣の部屋を回しているか
     turned: path.turnedAt(stopS[initialStop]),
     roomTurned: path.roomTurnedAt(stopS[initialStop]),
-    // 頭の向きの計画: 線の始めから step cm ごとの角度
-    plan: { step: 1, yaw: [0, 0] },
+    // 見つけた行く先の作品のほうを見ている割合（0〜1）
+    onGoal: 0,
+    // 歩く間に広げている、縦の画角（度）
+    widen: 0,
+    // 見つけたとき、その作品が頭の向きのどちら側にあったか（正が左、まだなら 0）
+    foundSide: 0,
+    // 行く先の作品の向きの、前のフレームの値と、変わる速さ（ラジアン/秒。ならした値）
+    goalYaw: null as number | null,
+    goalRate: 0,
     // 線を引いたときの、頭の左右と上下の向き
-    planFrom: 0,
+    yawFrom: 0,
+    lookAwayS: LOOK_AWAY_S,
     pitchFrom: 0,
     // 最後に歩いた向き（s が増える向きが 1）
     heading: 1,
@@ -210,22 +208,6 @@ export function createWalker(
     time: 0,
     // 歩数（lib/tour/gait.ts）
     phase: 0,
-    // ピントの距離の逆数（1/cm。目の合焦は距離の逆数で変わる）
-    focus: 1 / 200,
-    // 出入り口の向こうまで見たときの、視線の当たる所までの距離の逆数（なめらかにした値）
-    beyond: 1 / 200,
-    // 鮮明に見せる奥行きの、手前と奥の距離の逆数（なめらかにした値）
-    near: 1 / 200,
-    far: 1 / 200,
-    // 視線の近くに出入り口がある割合（0〜1、なめらかにした値）
-    door: 0,
-    // 行く先の作品へ目を向けている割合（0〜1、なめらかにした値）
-    onGoal: 0,
-    goalSpotted: -1,
-    // 近くの絵を見ている割合（0〜1。残りは出入り口の向こう）
-    pictures: 1,
-    // 視線の周りで鮮明に見える広さ（ラジアン、なめらかにした値）
-    clear: CLEAR_ANGLE,
   };
   const head: HeadTurn = { yaw: 0, rate: 0, accel: 0 };
 
@@ -235,14 +217,8 @@ export function createWalker(
     yaw: 0,
     pitch: 0,
     roll: 0,
-    // 視線が当たっている点と、その周りで鮮明に見せる広さ（cm）・その外をぼかす割合（0〜1）
-    // sharp: 鮮明に見せる奥行き（目からの距離、cm。手前と奥）
-    focus: new Vector3(),
-    sharp: [200, 200] as [number, number],
-    // 隣の部屋の奥の戸口の先を、弱いぼけで見せる距離（cm）と割合（lib/tour/gaze.ts の rangeBehind）
-    backdrop: { distance: 200, weight: 0 },
-    clearCm: 100,
-    around: 0,
+    // 縦の画角に足す分（度）
+    widen: 0,
     // かかとが着いたら、その強さ
     footfall: null as number | null,
     // 次に着く作品（近づくまでは -1）
@@ -267,131 +243,136 @@ export function createWalker(
       });
     return best;
   };
-  const stopIndexAt = (s: number) => {
-    const q = mod(s - stopS[0], length) + stopS[0];
-    return stopS.findIndex(
-      (x) => Math.abs(x - q) < 1 || Math.abs(x + length - q) < 1,
-    );
-  };
-  // 次の作品までの間に、敷居があるか
-  const sillAhead = (s: number, direction: number) =>
-    path.toSill(s, direction) < Math.abs(nextStop(s, direction).s - s);
+  // 弧長 s の作品を正面から見る向き（一続きの座標）
+  const facingAt = (s: number) =>
+    stops[indexAt(path, s)].frame.yaw + (path.turnedAt(s) ? 0 : PI);
 
   const point = new Vector3();
-  const tangent = new Vector3();
   const look = new Vector3();
-  const ahead = new Vector3();
   const room = new Vector3();
-  const dir = new Vector3();
   const body = new Vector3();
+  const sway = new Vector3();
 
-  // 弧長 s を含む区間（後ろの作品の番号）
-  const legAt = (s: number) => {
-    const local = mod(s - stopS[0], length) + stopS[0];
-    let leg = n - 1;
-    for (let i = 0; i < n; i++) if (stopS[i] <= local) leg = i;
-    return leg;
-  };
-  // 今いる所から行く先までの、歩く線と頭の向きを決める
-  const planWalk = () => {
-    const direction = Math.sign(w.target - w.s) || 1;
-    const route = planRoute(path, w.point, w.s, w.target, w.lateral);
-    const count = Math.max(2, Math.ceil(route.length / PLAN_STEP_CM));
-    const step = route.length / count;
-    const wants: number[] = [];
-    const goalAt = path.turnedAt(w.target)
-      ? turnPoint(room.set(...stops[stopIndexAt(w.target)].frame.center))
-      : room.set(...stops[stopIndexAt(w.target)].frame.center);
-    const lastSill = route.sills[route.sills.length - 1]?.d ?? -1;
-    const sillAt = new Vector3();
-    if (lastSill >= 0) route.at(lastSill, sillAt);
-    // 作品が見えるか: 敷居を越えたか、敷居の開口越しに見えるか
-    const inSight = (d: number) => {
-      if (d > lastSill) return true;
-      const t = (sillAt.z - body.z) / (goalAt.z - body.z);
-      const crossing = body.x + (goalAt.x - body.x) * t;
-      return t > 0 && t < 1 && Math.abs(crossing) < SEEN_THROUGH_CM;
-    };
-    // 見つけた所と、そのときの角度
-    let found: { d: number; angle: number } | null = null;
-    const { holdAngle, gazeAngle } = stops[stopIndexAt(w.target)];
-    // 作品の向きと、見つけてから画面の内側に収める割合（縦長の画面だけ）
-    const goalYaws: number[] = [];
-    const kept: number[] = [];
-    const narrow = 1 - smoothstep(...NARROW_VIEW, gazeAngle);
-    for (let i = 0; i <= count; i++) {
-      const d = step * i;
-      route.at(Math.min(route.length, d + AHEAD_CM), ahead);
-      const s = route.at(d, body, tangent);
-      const left = route.length - d;
-      lookAt(
-        {
-          s: i === count ? w.target : s,
-          target: w.target,
-          direction,
-          lead: w.lead,
-          body,
-          left,
-          ahead,
-          crossing: route.sills.length > 0,
-        },
-        look,
-      );
-      dir.copy(look).sub(body).setY(0).normalize();
-      // 歩いている間は、進む向きも少し混ぜる
-      const mix = HEADING_MIX * smoothstep(0, 200, left);
-      dir.x += (tangent.x - dir.x) * mix;
-      dir.z += (tangent.z - dir.z) * mix;
-      const want = Math.atan2(dir.x, dir.z);
-      const toGoal = Math.atan2(goalAt.x - body.x, goalAt.z - body.z);
-      const off = wrapAngle(want - toGoal);
-      if (
-        !found &&
-        inSight(d) &&
-        Math.abs(off) < FOUND_GOAL + FOUND_WIDER * narrow
-      )
-        found = { d, angle: Math.abs(off) };
-      goalYaws.push(toGoal);
-      kept.push(found ? narrow * smoothstep(0, HOLD_IN_CM, d - found.d) : 0);
-      if (!found) {
-        wants.push(want);
-        continue;
-      }
-      const most =
-        holdAngle +
-        Math.max(0, found.angle - holdAngle) *
-          (1 - smoothstep(0, HOLD_IN_CM, d - found.d));
-      wants.push(toGoal + Math.max(-most, Math.min(most, off)));
-    }
-    // 行きつ戻りつを除いてならすと、見つけた作品から最大で 13 度ほど外れる。縦長の画面ではそれで端が切れるので、
-    // 画面の内側へなめらかに寄せる
-    const yaw = planHeading(head.yaw, wants).map((planned, i) => {
-      const off = wrapAngle(planned - goalYaws[i]);
-      const inside = gazeAngle * Math.tanh(off / gazeAngle);
-      return planned + (inside - off) * kept[i];
-    });
-    w.plan = { step, yaw };
-    w.planFrom = head.yaw;
+  // 今いる所から行く先までの、歩く線を引く。walking: 歩いている途中か
+  // （絵へ寄っている途中から歩き出すときは、立っているのと同じ。寄る勢いは carryV で流れて消える）
+  const plan = (walking: boolean) => {
+    const { x, z } = w.velocity;
+    const speed = Math.hypot(x, z);
+    const moving = walking && speed > MOVING_SPEED;
+    const before = w.route;
+    const route = planRoute(
+      path,
+      stops,
+      {
+        point: { x: w.point.x, z: w.point.z },
+        s: w.s,
+        // 頭の向きから途切れずに続く角度で
+        yaw: moving
+          ? head.yaw + wrapAngle(Math.atan2(x, z) - head.yaw)
+          : head.yaw,
+        bend: moving && before ? before.bendAt(w.d) : null,
+        moving,
+      },
+      w.target,
+      facingAt(w.target),
+      rand() * 2 - 1,
+    );
+    w.onGoal = 0;
+    w.foundSide = 0;
+    w.goalYaw = null;
+    w.goalRate = 0;
+    w.yawFrom = head.yaw;
+    w.lookAwayS = moving
+      ? LOOK_AWAY_MOVING_S
+      : LOOK_AWAY_S * (1 + (rand() * 2 - 1) * LOOK_AWAY_JITTER);
     w.pitchFrom = w.pitch;
     w.eyeFrom = { ...w.eyeRef };
     // 今の速度のうち、線に沿う分はそのまま歩く速さに（行く先までに止まれる速さまで）、残りは少し流れて消える
-    route.at(0, body, tangent);
-    const { x, z } = w.velocity;
-    w.v = Math.min(
-      x * tangent.x + z * tangent.z,
-      Math.sqrt(2 * DECEL * route.length),
+    const yaw = route.yawAt(0);
+    const dir = { x: Math.sin(yaw), z: Math.cos(yaw) };
+    w.v = Math.max(
+      0,
+      Math.min(x * dir.x + z * dir.z, Math.sqrt(2 * DECEL * route.length)),
     );
     w.a = 0;
-    w.carryV = { x: x - tangent.x * w.v, z: z - tangent.z * w.v };
+    w.carryV = { x: x - dir.x * w.v, z: z - dir.z * w.v };
+    const [first] = route.sills;
+    w.leaving = first && w.point.z > NEAR_SILL_Z ? first.d : null;
+    const byWall = route.sills.length === 0 && route.length > BY_WALL_FROM_CM;
+    w.wallSide = byWall ? Math.sign(wrapAngle(w.yawFrom - route.yawAt(0))) : 0;
     w.route = route;
     w.d = 0;
     w.routeAt = w.time;
+    w.carrySway = walking ? w.sway.clone() : null;
+    if (!walking) w.swayFrom.set(0, 0, 0);
   };
-  const plannedYaw = (d: number) => {
-    const { yaw, step } = w.plan;
-    const x = Math.min(yaw.length - 1, Math.max(0, d / step));
-    const i = Math.min(yaw.length - 2, Math.floor(x));
-    return yaw[i] + (yaw[i + 1] - yaw[i]) * (x - i);
+
+  // 横長の画面と縦長の画面の値の間を、画面の形で取る
+  const mix = ([wide, narrow]: [number, number]) =>
+    wide + (narrow - wide) * view.narrow;
+
+  // 今の、横の画角の半分（ラジアン）。縦長の画面では、歩く間だけ広げている
+  const halfFovNow = () =>
+    Math.atan(
+      (Math.tan(((STANDING_FOV_DEG + w.widen) / 2) * rad) /
+        Math.tan((STANDING_FOV_DEG / 2) * rad)) *
+        Math.tan(view.halfFov),
+    );
+
+  // 線の上の d の所から見る向き: 線の LOOK_AHEAD_CM 先。線が終わった先は、作品の中心へ続く
+  const lookYaw = (route: Route, d: number, from: Vector3) => {
+    const stop = stops[indexAt(path, w.target)];
+    const far =
+      d +
+      LOOK_AHEAD_CM +
+      (w.leaving === null
+        ? 0
+        : LOOK_OUT_CM * (1 - smoothstep(...LOOK_OUT_UNTIL_CM, d - w.leaving)));
+    const beyond = far - route.length;
+    route.at(far, look);
+    if (beyond > 0) {
+      room.set(...stop.frame.center).setY(0);
+      if (path.turnedAt(w.target)) turnPoint(room);
+      look.lerp(room, Math.min(1, beyond / stop.viewingDistance));
+    }
+    const along = route.yawAt(d);
+    // 着く作品が近づくにつれて、歩きながら作品のほうを見る
+    room.set(...stop.frame.center).setY(0);
+    if (path.turnedAt(w.target)) turnPoint(room);
+    const wallward =
+      w.wallSide *
+      mix(BY_WALL) *
+      smoothstep(...BY_WALL_UNTIL_CM, route.length - d);
+    const ahead =
+      along +
+      wrapAngle(Math.atan2(look.x - from.x, look.z - from.z) - along) +
+      wallward;
+    // 首だけで横を向けるのは headTurn まで。残りは、足を止める間に体ごと向き直る
+    const most =
+      view.headTurn +
+      (PI - view.headTurn) *
+        (1 - smoothstep(...FACE_GOAL_CM, route.length - d));
+    const off = wrapAngle(Math.atan2(room.x - from.x, room.z - from.z) - along);
+    const toGoal = along + off / (1 + (off / most) ** 16) ** 0.0625;
+    // 遠いうちは線の先を見て歩き、作品が画面の端へ寄る分だけ、そちらへ向く
+    const frame = Math.atan2(
+      stop.halfWidthCm,
+      Math.hypot(room.x - from.x, room.z - from.z),
+    );
+    const halfFov = halfFovNow();
+    let slack =
+      Math.max(
+        0,
+        Math.min(halfFov - OFF_CENTER_FROM, halfFov * FRAME_WITHIN - frame),
+      ) *
+      smoothstep(...CENTER_GOAL_CM, route.length - d) *
+      w.onGoal;
+    const aside = toGoal - ahead;
+    // 線の先が、向いてきた側から見て作品の向こうにあるときは、作品を大きく通り越さない（通り越すと、戻る動きになる）
+    if (aside * w.foundSide < 0) slack *= PAST_GOAL;
+    const toward =
+      slack > 1e-4 ? aside - slack * Math.tanh(aside / slack) : aside;
+    return ahead + toward * w.onGoal;
   };
 
   // 隣の部屋を回す（lib/nextRoom.ts）。次にまたぐ敷居に合わせた向きへ、どの敷居も見えていないときに変える
@@ -413,31 +394,43 @@ export function createWalker(
     const turned = path.turnedAt(s);
     const roomTurned = path.roomTurnedAt(s);
     if (turned === w.turned && roomTurned === w.roomTurned) return;
+    // 歩いている途中で行き先を変えたら、少し待つ（すぐにまた変えると、敷居が見えてから戻すことになる）
+    const changed = w.routeAt > w.setOffAt && w.time - w.routeAt < SETTLED_S;
     const x = w.turned ? turnPoint(room.copy(pointAt)).x : pointAt.x;
     const z = w.turned ? room.z : pointAt.z;
     const facing = yaw + (w.turned ? PI : 0);
+    // 止まらずに隣の部屋を通り抜けるときは、これからくぐる敷居がずっと見えている。離れているうちは、敷居の先に
+    // 正面の壁しか見えず、展示室の写し（NextRoom.tsx）と見分けが付かないので、見えていてもよい
+    const ahead = next ? path.sillAt(next.s).z : null;
+    const aheadZ =
+      ahead !== null && w.turned ? NEAR_SILL_Z + FAR_SILL_Z - ahead : ahead;
     const seen = (z > NEAR_SILL_Z ? [NEAR_SILL_Z, FAR_SILL_Z] : [NEAR_SILL_Z])
+      .filter(
+        (sill) =>
+          z < NEAR_SILL_Z ||
+          aheadZ === null ||
+          Math.abs(sill - aheadZ) > 1 ||
+          Math.abs(sill - z) < SILL_COPY_CM,
+      )
       .flatMap((sill) =>
         [-1, 0, 1].map((side) =>
           Math.atan2((side * DOORWAY.width) / 2 - x, sill - z),
         ),
       )
       .some((to) => Math.abs(wrapAngle(to - facing)) < SILL_UNSEEN);
+    const inSill =
+      Math.min(Math.abs(z - NEAR_SILL_Z), Math.abs(z - FAR_SILL_Z)) <
+      IN_SILL_CM;
     const late = next
       ? next.d - w.d < TURN_ROOM_BY_CM
       : w.d === w.route?.length;
-    if (seen && !late) return;
+    if ((seen || inSill || changed) && !late) return;
     w.turned = turned;
     w.roomTurned = roomTurned;
   };
 
-  const setOff = (target: number, pose: BodyPose) => {
-    const jitter = () => rand() * 2 - 1;
-    const sign = Math.sign(target - w.s);
-    const from = stopIndexAt(w.s);
-    w.speed = WALK_SPEED * (1 + jitter() * SPEED_JITTER);
-    w.lead = LOOK_LEAD_CM * (1 + jitter() * LEAD_JITTER);
-    w.lateral[sign > 0 ? from : (from - 1 + n) % n] = jitter() * LATERAL_CM;
+  const setOff = (pose: BodyPose) => {
+    w.speed = WALK_SPEED * (1 + (rand() * 2 - 1) * SPEED_JITTER);
     // 今の体の位置と頭の向きから始める
     const { turned } = w;
     w.point.copy(pose.position).setY(0);
@@ -455,42 +448,29 @@ export function createWalker(
     // 立った姿勢から 1 歩目を踏み出す（踏み出す足は、前に止まったときの続き）
     w.phase = Math.ceil(w.phase) + FIRST_STEP_PHASE;
     w.setOffAt = w.time;
-    w.from = w.s;
-    w.focus =
-      1 /
-      Math.max(
-        30,
-        wallDistance(pose.position.x, pose.position.z, pose.yaw, false),
-      );
-    w.beyond = w.focus;
-    w.near = w.focus;
-    w.far = w.focus;
-    w.door = 0;
-    w.onGoal = 0;
-    w.pictures = 1;
-    w.clear = CLEAR_ANGLE;
-    out.backdrop.weight = 0;
+    focus.reset(pose.position.x, pose.position.z, pose.yaw);
   };
 
   const depart = (target: number, pose: BodyPose) => {
-    const turningBack = w.walking && Math.sign(target - w.s) !== w.heading;
-    if (!w.walking) setOff(target, pose);
-    // 敷居へ向かうときと引き返すときは、向きが合うまで小さな歩で体を回す
-    if (!w.walking || turningBack) {
-      w.aligning = turningBack || sillAhead(w.s, target > w.s ? 1 : -1);
-      w.misaligned = PI;
-    }
+    const { walking } = w;
+    if (!walking) setOff(pose);
     w.target = target;
     w.brake = null;
     w.walking = true;
-    planWalk();
+    plan(walking);
   };
 
   // 次へ（1）・戻る（-1）。止まっているなら隣の作品へ。同じ向きに歩いているなら、さらに先の作品へ。
   // 逆向きなら、いま歩いている区間の、後ろの作品へ戻る
   const request = (direction: 1 | -1, pose: BodyPose) => {
     const moving = w.walking ? Math.sign(w.target - w.s) : 0;
-    depart(nextStop(moving === direction ? w.target : w.s, direction).s, pose);
+    // 歩き出した直後（まだ作品の前にいる）に逆を押したら、その作品へ戻る
+    const passed =
+      moving && Math.abs(w.target - w.s) > 2 ? w.s + moving * 0.6 : w.s;
+    depart(
+      nextStop(moving === direction ? w.target : passed, direction).s,
+      pose,
+    );
   };
 
   // 作品 k へ。一周のうち、近い側を通る
@@ -531,28 +511,13 @@ export function createWalker(
           ? route.length
           : route.length - b.distance * (1 - 2 * (u - u ** 3 + u ** 4 / 2));
     } else {
-      const alignedPace = w.aligning
-        ? 1 - (1 - TURN_STEP_PACE) * smoothstep(...TURN_ALIGNED, w.misaligned)
-        : 1 -
-          SIDEWAYS_SLOW *
-            smoothstep(...SIDEWAYS, w.misaligned) *
-            smoothstep(...SIDEWAYS_FROM_S, since);
-      // 小さく回り込む所では速さを落とす（人の歩く速さは、曲がりの半径の 1/3 乗に従う）
-      let bend = 1;
-      if (remaining > BEND_FROM_TARGET_CM) {
-        route.at(w.d + BEND_AHEAD_CM / 2, body, point);
-        route.at(w.d + BEND_AHEAD_CM * 1.5, body, tangent);
-        const radius = BEND_AHEAD_CM / Math.max(point.angleTo(tangent), 1e-3);
-        bend = Math.min(1, Math.cbrt(radius / BEND_RADIUS_CM));
-      }
-      const desired = Math.min(
+      const desired =
         w.speed *
-          smoothstep(...(w.aligning ? TURN_SET_OFF_S : SET_OFF_S), since) *
-          alignedPace *
-          bend,
-        route.paceAt(w.d + w.v * PACE_AHEAD_S),
-      );
-      const command = Math.min(ACCEL, Math.max(-ACCEL, (desired - w.v) * 4));
+        smoothstep(...SET_OFF_S, since) *
+        route.paceAt(w.d + w.v * PACE_AHEAD_S);
+      // 急に引き返すときは、足を踏ん張って速さを落としてから回る
+      const slowing = w.v > SHARP_FROM * desired ? SHARP_DECEL : ACCEL;
+      const command = Math.min(ACCEL, Math.max(-slowing, (desired - w.v) * 4));
       w.a += (command - w.a) * (1 - Math.exp(-ACCEL_SMOOTH * dt));
       w.v += w.a * dt;
       w.d += w.v * dt;
@@ -563,7 +528,14 @@ export function createWalker(
       }
     }
     const left = Math.max(0, route.length - w.d);
-    const s = route.at(w.d, point, tangent);
+    const s = route.at(w.d, point);
+    // 画角は歩き出してからゆっくり広げ、着くまでに元に戻す（絵の前に立った構図は変えない）
+    const wide =
+      view.widenDeg *
+      smoothstep(0, WIDEN_BACK_CM, left) *
+      smoothstep(...WIDEN_S, since);
+    w.widen += (wide - w.widen) * (1 - Math.exp(-WIDEN_RATE * dt));
+    const heading = route.yawAt(w.d);
     w.s = left === 0 ? w.target : s;
 
     // 線に沿わない勢い: 始めの速度のまま少し流れ、戻ってくる
@@ -599,49 +571,64 @@ export function createWalker(
     );
     if (heelLanded(phaseBefore, w.phase))
       out.footfall = footfallForce(speed, head.rate);
-    const fx = tangent.x;
-    const fz = tangent.z;
+    const fx = Math.sin(heading);
+    const fz = Math.cos(heading);
+    sway.set(
+      fx * gait.forward - fz * gait.right,
+      gait.up,
+      fz * gait.forward + fx * gait.right,
+    );
+    // 引き返すと、進む向きと速さが一度に変わる。揺れの差は、少しずつ消す
+    if (w.carrySway) w.swayFrom.copy(w.carrySway).sub(sway);
+    w.carrySway = null;
+    sway.addScaledVector(
+      w.swayFrom,
+      1 - smoothstep(0, SWAY_CARRY_S, w.time - w.routeAt),
+    );
+    w.sway.copy(sway);
     body.set(
-      point.x + fx * gait.forward - fz * gait.right,
-      eyeY + gait.up + w.carryY * keep,
-      point.z + fz * gait.forward + fx * gait.right,
+      point.x + sway.x,
+      eyeY + sway.y + w.carryY * keep,
+      point.z + sway.z,
     );
     // 頭を回した分だけ、目の位置が首の軸のまわりを動く。立ち止まるまでに、その作品の正面の位置に合わせる
-    const goalIndex = stopIndexAt(w.target);
+    const goalIndex = indexAt(path, w.target);
     const goal = stops[goalIndex];
-    const facing = goal.frame.yaw + (path.turnedAt(w.target) ? 0 : PI);
+    const facing = facingAt(w.target);
     const settle =
       1 - smoothstep(0, Math.min(EYE_REF_WITHIN_CM, route.length), left);
     w.eyeRef = {
       x: w.eyeFrom.x + (Math.sin(facing) - w.eyeFrom.x) * settle,
       z: w.eyeFrom.z + (Math.cos(facing) - w.eyeFrom.z) * settle,
     };
+    // 頭の向き: 線の先を追う。歩き出しは、見ていた絵から少しずつ離れる
+    if (direction !== 0) w.heading = direction;
+    const to = left === 0 || route.short ? facing : lookYaw(route, w.d, point);
+    // 途切れずに続く角度で比べる: 曲がる線では進む向きから、寄るだけのときは今の向きから
+    const base = route.short ? w.yawFrom : heading;
+    const wantYaw =
+      w.yawFrom +
+      (base + wrapAngle(to - base) - w.yawFrom) *
+        smoothstep(0, w.lookAwayS, w.time - w.routeAt);
     const [eyeX, eyeZ] = eyeShift(w.eyeRef, head.yaw);
     body.x += eyeX;
     body.z += eyeZ;
 
-    // 頭の向き: 決めておいた向きを追う。歩き出しは、少しずつ向き始める
-    if (direction !== 0) w.heading = direction;
-    // 止まらずに作品の前を通り抜けて、敷居へ向かう区間に入った: 立ち止まった所からと同じように振り返る
-    const leg = legAt(w.s);
-    if (leg !== w.leg && direction !== 0 && sillAhead(w.s, direction))
-      w.aligning = true;
-    w.leg = leg;
-    // 縦長の画面: 頭は決めた向きを遅れて追うので、その分だけ先の向きを追う（絵の脇を歩く間、端で切れない）
-    const early =
-      w.v *
-      HEAD_LAG_S *
-      (1 - smoothstep(...NARROW_VIEW, goal.gazeAngle)) *
-      smoothstep(1.8, 3.2, since);
-    const wantYaw =
-      w.planFrom +
-      (plannedYaw(w.d + early) - w.planFrom) *
-        smoothstep(0, TURN_LOOK_S, w.time - w.routeAt);
-    advanceHead(head, wantYaw, w.phase, dt);
-    w.misaligned = Math.abs(
-      wrapAngle(head.yaw - Math.atan2(tangent.x, tangent.z)),
-    );
-    if (w.misaligned < TURN_ALIGNED[0]) w.aligning = false;
+    // 見つけた作品は、遅れずに追う。歩いて作品の向きが変わる分だけ先を、見たい向きとして渡す（足りないと、画面の
+    // 端で切れる。見たい向きそのものの速さを使うと、見つけて向き直る勢いまで足されて、行き過ぎてから戻る）
+    room.set(...goal.frame.center);
+    if (path.turnedAt(w.target)) turnPoint(room);
+    const goalYaw = Math.atan2(room.x - point.x, room.z - point.z);
+    if (dt > 0) {
+      const rate =
+        w.goalYaw === null || left === 0
+          ? 0
+          : wrapAngle(goalYaw - w.goalYaw) / dt;
+      w.goalRate +=
+        (rate - w.goalRate) * (1 - Math.exp(-GOAL_RATE_FOLLOW * dt));
+      w.goalYaw = goalYaw;
+    }
+    advanceHead(head, wantYaw + (w.goalRate / GAIN) * w.onGoal, w.phase, dt);
 
     // 上下: 歩き出したときの角度から、着く作品を見る角度へ
     const rise = Math.atan2(goal.frame.center[1] - eyeY, goal.viewingDistance);
@@ -655,110 +642,46 @@ export function createWalker(
     if (turned) turnPoint(out.position);
     out.yaw = wrapAngle(head.yaw + turnYaw);
     out.pitch = w.pitch;
+    out.widen = w.widen;
     out.roll = gait.roll * rad + bank(speed, head.rate) + w.carryRoll * keep;
 
-    // ピント: 目は頭より少し先に行く先へ向く。その視線が当たる所に合わせる
-    const { x, z } = out.position;
-    // 行く先の作品が見えたら、頭より先に、目をそこへ移す
+    // 行く先の作品が見えたら、頭もそちらへ向ける（次のフレームから）
     const [goalX, , goalZ] = goal.frame.center;
-    const seenGoal = sightFrom(
+    const sight = goalFrom(
       { x: goalX, z: goalZ, yaw: goal.frame.yaw },
-      x,
-      z,
+      out.position.x,
+      out.position.z,
       out.yaw,
       w.roomTurned,
     );
-    const spotted = seenGoal ? 1 - smoothstep(...SPOT_GOAL, seenGoal.angle) : 0;
-    // 行く先が変わったら、探し直す（前の割合のまま新しい行く先へ向けると、目が一瞬、逆へ振れる）
-    if (w.goalSpotted !== goalIndex) {
-      w.goalSpotted = goalIndex;
-      w.onGoal = 0;
-    }
-    w.onGoal += (spotted - w.onGoal) * (1 - Math.exp(-ON_GOAL_RATE * dt));
-    const turnedGoal = goalZ > NEAR_SILL_Z && w.roomTurned ? -1 : 1;
-    const toGoal = Math.atan2(
-      turnedGoal * goalX - x,
-      (turnedGoal < 0 ? NEAR_SILL_Z + FAR_SILL_Z - goalZ : goalZ) - z,
-    );
-    const wantGaze = wantYaw + turnYaw;
-    const gaze = eyeYaw(
-      out.yaw,
-      wantGaze + wrapAngle(toGoal - wantGaze) * w.onGoal,
-      goal.gazeAngle,
-    );
-    const sill = route.sills.find(({ d }) => d > w.d);
-    const peer =
-      Math.abs(z - NEAR_SILL_Z) < 150
+    const seen =
+      w.onGoal > 0.02 ||
+      (sight !== null &&
+        sight.angle < (w.wallSide ? mix(SPOTTED_BY_WALL) : SPOTTED))
         ? 1
-        : sill
-          ? 1 -
-            (1 - PEER_AT) *
-              smoothstep(PEER_IN_CM[1], PEER_IN_CM[0], sill.d - w.d)
-          : 0;
-    const wall = 1 / Math.max(30, wallDistance(x, z, gaze, false));
-    const door = doorAhead(x, z, gaze);
-    // 視線が出入り口の縁を越えると、当たる所までの距離が跳ぶ。向こうの部屋は、少しずつ鮮明になる
-    const slow = 1 - Math.exp(-BEYOND_RATE * dt);
-    w.beyond = approach(
-      w.beyond,
-      door.weight > 0 ? 1 / Math.max(30, door.distance) : wall,
-      slow,
+        : 0;
+    if (seen && w.foundSide === 0)
+      w.foundSide = Math.sign(wrapAngle(goalYaw - head.yaw)) || 1;
+    w.onGoal += (seen - w.onGoal) * (1 - Math.exp(-TURN_TO_GOAL_RATE * dt));
+
+    // ピント
+    const sill = route.sills.find(({ d }) => d > w.d);
+    focus.step(
+      {
+        x: out.position.x,
+        z: out.position.z,
+        headYaw: out.yaw,
+        wantYaw: wantYaw + turnYaw,
+        goal,
+        goalIndex,
+        gazeAngle: view.gazeAngle,
+        roomTurned: w.roomTurned,
+        toSill: sill ? sill.d - w.d : null,
+        since,
+        left,
+      },
+      dt,
     );
-    w.door += (door.weight - w.door) * slow;
-    const { beyond } = w;
-    // 出入り口の向こうへ目を移している割合。通り過ぎるだけの出入り口は、画面に絵が無いときだけ見る
-    const { nearest } = noticed(
-      sights,
-      x,
-      z,
-      gaze,
-      out.yaw,
-      w.roomTurned,
-      wall,
-    );
-    const { gazeAngle } = goal;
-    const alone = smoothstep(gazeAngle, 1.5 * gazeAngle, nearest);
-    const share = w.door * (peer > 0 ? peer : alone);
-    // 壁から向こうの部屋へ目を移す間は、どちらも鮮明にしておく（間の何も無い所にだけ合い、画面のどこも
-    // 鮮明でない瞬間を作らない）
-    const both = Math.min(1, 6 * share * (1 - share));
-    const toDoor = wall + (beyond - wall) * share;
-    const sides = [wall, beyond].map((d) => toDoor + (d - toDoor) * both);
-    // 当たっている所と、近くにある絵のどれもが鮮明になる所に合わせる
-    const found = noticed(sights, x, z, gaze, out.yaw, w.roomTurned, toDoor);
-    const k = 1 - Math.exp(-PICTURE_RATE * dt);
-    w.near += (Math.max(found.near, ...sides) - w.near) * k;
-    w.far += (Math.min(found.far, ...sides) - w.far) * k;
-    // 敷居へ向かう歩き: 視線が出入り口に近づくまでは、近くの絵を見る
-    w.pictures += ((peer > 0 ? 1 - door.weight : 1) - w.pictures) * slow;
-    w.clear +=
-      (CLEAR_ANGLE + (found.clear - CLEAR_ANGLE) * w.pictures - w.clear) *
-      (1 - Math.exp(-CLEAR_RATE * dt));
-    const middle = 2 / (1 / w.near + 1 / w.far);
-    w.focus = approach(
-      w.focus,
-      toDoor + (middle - toDoor) * w.pictures,
-      1 - Math.exp(-FOCUS_RATE * dt),
-    );
-    out.sharp[0] = 1 / (sides[0] + (w.near - sides[0]) * w.pictures);
-    out.sharp[1] = 1 / (sides[1] + (w.far - sides[1]) * w.pictures);
-    const backdrop = backdropAhead(x, z, gaze);
-    out.backdrop.distance = backdrop.distance;
-    out.backdrop.weight += (backdrop.weight - out.backdrop.weight) * slow;
-    // 壁と向こうの部屋の両方を鮮明にしている間は、奥行きのぼけが弱まる。その分、視線から離れた所のぼけを強める
-    const deep =
-      Math.min(1, 4 * peer) *
-      (1 - w.pictures) *
-      smoothstep(0.1, 0.6, Math.abs(Math.log(out.sharp[1] / out.sharp[0])));
-    const distance = 1 / w.focus;
-    out.focus.set(
-      x + Math.sin(gaze) * distance,
-      eyeY,
-      z + Math.cos(gaze) * distance,
-    );
-    out.clearCm = distance * Math.tan(w.clear);
-    out.around =
-      smoothstep(0, 1.2, since) * smoothstep(0, 260, left) * (1 + 0.9 * deep);
 
     // 次に着く作品と、目が動き出すか
     const coming = nextStop(w.s - direction * 0.6, direction || 1);
@@ -771,14 +694,16 @@ export function createWalker(
       u >= 1 &&
       Math.abs(wantYaw - head.yaw) < 0.0008 &&
       Math.abs(wantPitch - w.pitch) < 0.002 &&
+      w.widen < 0.02 &&
       Math.abs(head.rate) + Math.abs(w.pitchRate) < 0.01
     ) {
       w.walking = false;
-      w.aligning = false;
+      w.widen = 0;
+      out.widen = 0;
       out.arrived = goalIndex;
       out.approaching = goalIndex;
-      out.around = 0;
-      out.focus.set(...goal.frame.center);
+      focus.out.around = 0;
+      focus.out.point.set(...goal.frame.center);
     }
     return out;
   };
@@ -787,12 +712,19 @@ export function createWalker(
     path,
     state: w,
     head,
+    focus: focus.out,
     step,
     request,
     goTo,
+    // 画面の形が変わったとき（端末を回したときなど）
+    setAspect(value: number) {
+      if (value === viewAspect) return;
+      viewAspect = value;
+      view = screenView(value);
+    },
     // 隣の部屋を回しておくか（lib/nextRoom.ts）
     roomTurned: () => w.roomTurned,
     turned: () => w.turned,
-    goalIndex: () => stopIndexAt(w.target),
+    goalIndex: () => indexAt(path, w.target),
   };
 }

@@ -1,5 +1,22 @@
 import { createHash, randomBytes } from "node:crypto";
 
+// 回数を数える接続元。IPv6 は 1 つの家や端末が下 64 ビットを自由に変えられるので、上 64 ビットでまとめる
+export function clientOf(forwardedFor: string | null): string {
+  const address = forwardedFor?.split(",")[0].trim() || "local";
+  if (!address.includes(":") || address.includes(".")) return address;
+  const [head, tail] = address.split("%")[0].split("::");
+  const left = head.split(":").filter(Boolean);
+  const right = tail?.split(":").filter(Boolean) ?? [];
+  const middle =
+    tail === undefined
+      ? []
+      : Array(Math.max(0, 8 - left.length - right.length)).fill("0");
+  return [...left, ...middle, ...right]
+    .slice(0, 4)
+    .map((part) => Number.parseInt(part, 16).toString(16))
+    .join(":");
+}
+
 // 制作の回数の上限。1 回ごとに費用が掛かるので、合計と接続元ごとの両方で止める
 export interface UsageLimiter {
   // 1 回分を取る。上限に達していれば false

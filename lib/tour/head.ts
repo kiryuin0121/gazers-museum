@@ -8,11 +8,11 @@
 // 歩きながらの小さな向き直りも、振り返りも、同じ式で動く
 
 // 体ごと回る速さの上限（ラジアン/秒）
-const MAX_RATE = (64 * Math.PI) / 180;
+const MAX_RATE = (48 * Math.PI) / 180;
 // ずれに対する回る速さ（1 秒あたり）。大きいほど早く向き終える
-const GAIN = 2.3;
+export const GAIN = 2.3;
 // 回る速さの上がり方の上限（ラジアン/秒²）と、その変わり方をならす時間（秒）
-const MAX_ACCEL = (125 * Math.PI) / 180;
+const MAX_ACCEL = (100 * Math.PI) / 180;
 const ACCEL_SMOOTH_S = 0.12;
 // 速さを目標へ合わせる速さ（1 秒あたり）
 const RATE_FOLLOW = 7;

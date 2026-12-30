@@ -174,7 +174,7 @@ export function regildedFrameNodes(
 ) {
   const surface = gildingSurface();
 
-  const scan = texture(maps.color, uv()).level(float(1.5));
+  const scan = texture(maps.color, uv()).level(float(0.5));
   const scanLuminance = scan.r
     .mul(0.3)
     .add(scan.g.mul(0.59))

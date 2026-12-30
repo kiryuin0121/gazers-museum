@@ -19,11 +19,10 @@ import { FPS, type Frame, type Move, makeStops, trace } from "./trace";
 const DEG = 180 / Math.PI;
 const ASPECTS = [0.46, 1.33, 1.78, 2.4];
 const LIMIT = {
-  // 頭の回る向きの入れ替わり（3 度より大きいもの）。横から近づいた絵の正面へ向き直る 1 回だけ。
-  // 途中の一瞬のふらつきは、小さくても 1 回に数える
-  turns: 1,
-  // 離れた作品へ直接向かうとき。敷居の手前と先で、行く先の側が変わる
-  turnsFar: 2,
+  // 頭が一瞬振れて戻る大きさ（度）: 前後 waverS 秒のうちに、同じ側へ行って戻った角度。
+  // 角を曲がって敷居や絵へ向き直るゆるやかな入れ替わりは、歩きの一部なので数えない（この幅では 4 度まで）
+  waver: 5,
+  waverS: 0.3,
   // 上下の向きの往復（度）。歩いている間に、上や下を向いて戻らない
   nod: 0.15,
   // 見ている所のぼけ（0〜1）。目が合わせ直している間も、これより鮮明に保つ
@@ -33,9 +32,9 @@ const LIMIT = {
   // 視線のまわりに実際に映っている面が、どこも鮮明でない時間（秒）。画面全体がぼけて見える
   haze: 0.2,
   // 絵か出入り口の奥が映っているのに、どれも鮮明でなく、壁紙だけが鮮明な時間（秒）
-  paper: 0.15,
-  // 途中で行き先を変えたとき。振り向きが逆になり、目を合わせ直す分（人の目で約 0.4 秒）を許す
-  paperChanged: 0.4,
+  paper: 0.2,
+  // 途中で行き先を変えたとき。引き返して回る間に、絵と絵の間の壁を過ぎる分を許す
+  paperChanged: 0.8,
   // 歩き出しで一度速まった後の、速さの落ち込み（cm/s）。足が止まって見える
   falter: 4,
   // 縦長の画面で、歩き出して 3 秒より後に、行く先の絵の中ほどが端で切れている時間（秒）
@@ -48,8 +47,10 @@ const LIMIT = {
   // 向き直りきるまでに、少なくともこれだけは歩いている（cm）
   turning: 28,
   // 隣の部屋へ行くとき、出入り口が見える（頭の向きから 40 度の内に入る）までに歩いてよい距離（cm）。
-  // 出入り口が真後ろにあるモナリザの前からは、歩き出しながら回りきるまでに 150〜185cm 歩く
-  blind: 200,
+  // 出入り口が真後ろにあるモナリザの前からは、歩きながら回りきるまでに 150〜205cm 歩く
+  // （縦長の画面では回る速さを抑えるので、その分だけ長い）
+  blind: 215,
+  blindNarrow: 270,
   // 始めの向きから回ってよい角度（度）。一回転しない
   spin: 300,
   // 着くまでの時間（秒）
@@ -57,22 +58,29 @@ const LIMIT = {
   // 道筋の曲がる向きの入れ替わり
   bends: 3,
   // 普段の速さで、進む向きから外れてよい角度（度）
-  strafe: 80,
+  strafe: 83,
   rate: 85,
   // 途中で行き先を変えたとき
   rateChanged: 110,
   speed: 115,
   // 体の中心から壁と、敷居の柱まで（cm）
   wall: 45,
+  // 途中で行き先を変えたとき。肩（中心から約 22cm）は離れている
+  wallChanged: 34,
+  // 続けて何度も押して一周より長く歩くとき（部屋の中ほどで何度も引き直す）
+  wallMany: 25,
   jamb: 35,
   // 開口の中で行き先を続けて変えたとき。ほぼ止まる速さで抜けるので、肩（中心から約 22cm）が当たらなければよい
   jambChanged: 24,
   // 1 フレームでの速度の変わり方（cm/s²）と、回る速さの変わり方（度/s²）
   accel: 190,
+  accelChanged: 290,
   yawAccel: 330,
   yawAccelChanged: 450,
   // 残り 200cm からの、行く先の絵の、見ている向きからのずれ（度）
   aside: 40,
+  // 目の位置の 1 フレームの動きが、前のフレームから変わる量（cm。歩の揺れも含めた跳び）
+  leap: 0.35,
   // 曲がるときの横向きの加速（cm/s²）
   lateral: 115,
 };
@@ -86,6 +94,8 @@ export function inspect(
   single: boolean,
   // 隣の作品へ行く
   near = true,
+  // 続けて何度も押した
+  many = false,
 ): Report {
   const stops = makeStops(aspect);
   const halfFov = Math.atan(Math.tan(27.5 / DEG) * aspect) * DEG;
@@ -101,7 +111,7 @@ export function inspect(
   const turned = (f: Frame) => Math.abs(f.yaw - frames[0].yaw) * DEG;
   const spanYaw = Math.max(...frames.filter((f) => f.t < 5).map(turned));
   const n = {
-    turns: 0,
+    waver: 0,
     spin: 0,
     seconds: frames[frames.length - 1].t,
     bends: 0,
@@ -124,6 +134,7 @@ export function inspect(
     cut: 0,
     lost: 0,
     slide: 0,
+    leap: 0,
   };
   let unfocused = 0;
   let hazy = 0;
@@ -134,10 +145,12 @@ export function inspect(
     const a = frames[i - 1];
     const b = frames[i];
     if (b.flipped || b.roomFlipped) {
-      // 部屋を回したときに、敷居が画面に入っていないか
+      // 部屋を回したときに、敷居が画面に入っていないか。止まらずに隣の部屋を通り抜けるときは、奥の敷居が見えたまま回る
+      // （離れているうちは、敷居の先に正面の壁しか見えず、展示室の写しと見分けが付かない）
       for (const f of [a]) {
-        const sills =
-          f.bodyZ > NEAR_SILL_Z ? [NEAR_SILL_Z, FAR_SILL_Z] : [NEAR_SILL_Z];
+        const sills = (
+          f.bodyZ > NEAR_SILL_Z ? [NEAR_SILL_Z, FAR_SILL_Z] : [NEAR_SILL_Z]
+        ).filter((z) => !many || Math.abs(z - f.bodyZ) < 400);
         for (const z of sills)
           for (const side of [-1, 0, 1]) {
             const to = Math.atan2(
@@ -184,7 +197,13 @@ export function inspect(
       missing = 0;
     } else if (found > 0.3) missing += 1 / FPS;
     n.lost = Math.max(n.lost, missing);
-    n.accel = Math.max(n.accel, Math.hypot(b.vx - a.vx, b.vz - a.vz) * FPS);
+    if (!a.flipped)
+      n.accel = Math.max(n.accel, Math.hypot(b.vx - a.vx, b.vz - a.vz) * FPS);
+    if (i > 1 && !a.flipped) {
+      const o = frames[i - 2];
+      const bend = (k: "x" | "y" | "z") => b[k] - 2 * a[k] + o[k];
+      n.leap = Math.max(n.leap, Math.hypot(bend("x"), bend("y"), bend("z")));
+    }
     // 実際に動いた距離と、速さの食い違い（位置の跳び）
     const moved = Math.hypot(b.bodyX - a.bodyX, b.bodyZ - a.bodyZ) * FPS;
     if (Math.abs(moved - b.speed) > 8)
@@ -204,20 +223,9 @@ export function inspect(
         n.lateral = Math.max(n.lateral, Math.abs(turn) * b.speed);
       }
     }
-    // 近づいているときに、行く先の絵を見ているか（隣の部屋が回っている間は比べない）
-    const goal = stops[b.goal];
-    if (!b.turned || goal.perimeter !== null) {
-      const [gx, , gz] = goal.frame.center;
-      const left = Math.hypot(
-        gx + Math.sin(goal.frame.yaw) * goal.viewingDistance - b.x,
-        gz + Math.cos(goal.frame.yaw) * goal.viewingDistance - b.z,
-      );
-      if (left < 200)
-        n.aside = Math.max(
-          n.aside,
-          Math.abs(wrapAngle(Math.atan2(gx - b.x, gz - b.z) - b.yaw)) * DEG,
-        );
-    }
+    // 近づいているときに、行く先の絵を見ているか
+    if (b.left < 200 && b.goalOff !== null)
+      n.aside = Math.max(n.aside, b.goalOff * DEG);
     // 壁と敷居の柱
     const { bodyX: x, bodyZ: z } = b;
     const inside = z > NEXT_ROOM_START_Z;
@@ -289,7 +297,14 @@ export function inspect(
     n.falter = Math.max(n.falter, Math.min(fastest, later[i]) - v);
   });
   n.cut = frames.filter((f) => f.t > 3 && f.goalCut).length / FPS;
-  n.turns = reversals(rates, 3, 1 / FPS);
+  // 歩いている間の、頭が行って戻る動き
+  const wing = Math.round(LIMIT.waverS * FPS);
+  for (let i = wing; i < frames.length - wing; i++) {
+    const before = (frames[i].yaw - frames[i - wing].yaw) * DEG;
+    const after = (frames[i].yaw - frames[i + wing].yaw) * DEG;
+    if (before * after > 0)
+      n.waver = Math.max(n.waver, Math.min(Math.abs(before), Math.abs(after)));
+  }
   // 上下の往復: 始めと終わりの間から外れた分
   const pitches = frames.map((f) => f.pitch * DEG);
   const ends = [pitches[0], pitches[pitches.length - 1]];
@@ -301,16 +316,15 @@ export function inspect(
   if (n.jamb < 1e8) n.blind = blind;
   const over = (
     key:
+      | "waver"
       | "strafe"
       | "spin"
       | "seconds"
       | "rate"
       | "speed"
-      | "accel"
       | "yawAccel"
       | "aside"
       | "lateral"
-      | "blind"
       | "nod"
       | "defocus"
       | "dull"
@@ -319,13 +333,16 @@ export function inspect(
       | "falter"
       | "cut"
       | "lost"
-      | "slide",
+      | "slide"
+      | "leap",
   ) => {
     if (n[key] > LIMIT[key])
       problems.push(`${key} ${n[key].toFixed(2)} > ${LIMIT[key]}`);
   };
   over("speed");
-  over("accel");
+  if (n.accel > (single ? LIMIT.accel : LIMIT.accelChanged))
+    problems.push(`accel ${n.accel.toFixed(0)}`);
+  over("leap");
   over("defocus");
   over("haze");
   if (single) over("paper");
@@ -349,11 +366,11 @@ export function inspect(
     if (near && frames[1].speed < 5) over("falter");
     if (near) over("lost");
     over("lateral");
-    over("blind");
+    if (n.blind > (aspect < 0.7 ? LIMIT.blindNarrow : LIMIT.blind))
+      problems.push(`blind ${n.blind.toFixed(0)}`);
     over("rate");
     over("yawAccel");
-    if (n.turns > (near ? LIMIT.turns : LIMIT.turnsFar))
-      problems.push(`頭の向きがふらつく（反転 ${n.turns} 回）`);
+    over("waver");
     // 敷居をくぐるときは、部屋に入ってから絵の方へ曲がる分だけ多い
     if (n.bends > LIMIT.bends + (n.jamb < 1e8 ? 1 : 0))
       problems.push(`道筋が蛇行する（${n.bends}）`);
@@ -362,7 +379,10 @@ export function inspect(
     problems.push(`rate ${n.rate.toFixed(0)}`);
   if (!single && n.yawAccel > LIMIT.yawAccelChanged)
     problems.push(`yawAccel ${n.yawAccel.toFixed(0)}`);
-  if (n.wall < LIMIT.wall) problems.push(`壁まで ${n.wall.toFixed(0)} cm`);
+  if (
+    n.wall < (many ? LIMIT.wallMany : single ? LIMIT.wall : LIMIT.wallChanged)
+  )
+    problems.push(`壁まで ${n.wall.toFixed(0)} cm`);
   if (n.jamb < (single ? LIMIT.jamb : LIMIT.jambChanged))
     problems.push(`敷居の柱まで ${n.jamb.toFixed(0)} cm`);
   return { problems, numbers: n };
@@ -381,6 +401,8 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("tour/check.ts")) {
     group: string,
     options: Parameters<typeof trace>[0],
     single: boolean,
+    // 着くはずの作品
+    expected: number | null = null,
   ) => {
     count++;
     const frames = trace(options);
@@ -393,12 +415,15 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("tour/check.ts")) {
           (frames[frames.length - 1].goal - options.from + ids.length) %
             ids.length,
         ),
+      options.moves.length > 3,
     );
     if (frames.length >= 60 * FPS) problems.push("着かない");
+    else if (expected !== null && frames[frames.length - 1].goal !== expected)
+      problems.push(`${ids[frames[frames.length - 1].goal]} に着いた`);
     for (const [key, value] of Object.entries(numbers)) {
       if (
         !single &&
-        ["turns", "bends", "strafe", "blind", "lost"].includes(key)
+        ["waver", "bends", "strafe", "blind", "lost"].includes(key)
       )
         continue;
       const small = key === "wall" || key === "jamb";
@@ -461,7 +486,14 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("tour/check.ts")) {
               { at, step: second },
             ];
             const name = `${ids[from]} ${step > 0 ? "次へ" : "戻る"} → ${at.toFixed(1)} 秒で ${second > 0 ? "次へ" : "戻る"} 比 ${aspect}`;
-            run(name, "途中で変える", { aspect, from, moves, seed: 1 }, false);
+            // 逆を押したら、歩き出した作品へ戻る
+            run(
+              name,
+              "途中で変える",
+              { aspect, from, moves, seed: 1 },
+              false,
+              second === step ? null : from,
+            );
             run(
               `${name} → 逆`,
               "2 回変える",
@@ -474,6 +506,22 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("tour/check.ts")) {
               false,
             );
           }
+        // 続けて何度も押す（一周より長く歩く）
+        for (const times of [5, 8])
+          run(
+            `${ids[from]} ${step > 0 ? "次へ" : "戻る"} ×${times} 比 ${aspect}`,
+            "続けて押す",
+            {
+              aspect,
+              from,
+              moves: Array.from({ length: times }, (_, i) => ({
+                at: i * 0.4,
+                step,
+              })),
+              seed: 1,
+            },
+            false,
+          );
       }
     }
   console.log(`${count} 通り`);

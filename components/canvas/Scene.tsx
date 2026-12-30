@@ -8,14 +8,13 @@ import {
   useFrame,
   useThree,
 } from "@react-three/fiber";
-import { Leva, useControls } from "leva";
+import dynamic from "next/dynamic";
 import { Suspense, useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three/webgpu";
 import EntryModal from "@/components/EntryModal";
 import ExhibitControls from "@/components/ExhibitControls";
 import GazePlot from "@/components/GazePlot";
 
-import LoadingScreen from "@/components/LoadingScreen";
 import PortraitControls from "@/components/portrait/PortraitControls";
 import ViewerInput from "@/components/ViewerInput";
 import { DIAG_ON, diag } from "@/lib/diag";
@@ -24,13 +23,14 @@ import { NEXT_ROOM_HANGINGS, NEXT_ROOM_WALLS } from "@/lib/nextRoom";
 import { craquelureNormalFile, findPainting } from "@/lib/paintings";
 import { type CameraOrbit, type Params, readParams } from "@/lib/params";
 import { PERF_ON } from "@/lib/perfProbe";
-import { findRailFrame, railTextures } from "@/lib/railFrames";
+import { findRailFrame, RAIL_TEXTURES } from "@/lib/railFrames";
 import { type MonaLisaFrame, placeHangings } from "@/lib/roomLayout";
 import { sightsOf } from "@/lib/tour/gaze";
 import { tourRuntime } from "@/lib/tour/runtime";
 import { stopSpotUniforms } from "@/lib/tour/stopLights";
 import { tourStops } from "@/lib/tour/stops";
 import { trackerStats } from "@/lib/tracking/faceTracker";
+import { useTuning } from "@/lib/tuning";
 import { useDebugStore } from "@/stores/debug";
 import { useViewerStore } from "@/stores/viewer";
 import PerfHud from "../PerfHud";
@@ -46,6 +46,8 @@ import ReadyProbe from "./ReadyProbe";
 import { CEILING_COLOR, FLOOR_TEXTURE_FILES } from "./RoomParts";
 import { SCONCE_MODEL_URL } from "./Sconces";
 import TourCamera from "./TourCamera";
+
+const TuningPanel = dynamic(() => import("../TuningPanel"));
 
 declare module "@react-three/fiber" {
   interface ThreeElements extends ThreeToJSXElements<typeof THREE> {}
@@ -180,13 +182,17 @@ export default function Scene() {
     }),
     [railFrame],
   );
-  const { variantId } = useControls("空間（段階 2）", {
-    variantId: {
-      label: "案",
-      options: VARIANT_OPTIONS,
-      value: findGalleryVariant(params.gallery).id,
-    },
-  });
+  const roomControls = useMemo(
+    () => ({
+      variantId: {
+        label: "案",
+        options: VARIANT_OPTIONS,
+        value: findGalleryVariant(params.gallery).id,
+      },
+    }),
+    [params.gallery],
+  );
+  const { variantId } = useTuning("空間（段階 2）", roomControls);
   const variant = findGalleryVariant(variantId);
 
   // 止まって鑑賞する作品（一周する順）と、最初に立つ作品（?stop=）
@@ -236,7 +242,7 @@ export default function Scene() {
         FLOOR_TEXTURE_FILES,
         painting.base.file,
         craquelureNormalFile(painting),
-        railTextures(),
+        RAIL_TEXTURES,
         ...hung.flatMap((p) => (p.hanging.image ? [p.hanging.image] : [])),
       ],
       models: [SCONCE_MODEL_URL, railFrame.file],
@@ -388,11 +394,10 @@ export default function Scene() {
         {(params.debug || PERF_ON) && <Stats />}
       </Canvas>
       {/* 調整用の操作パネルは、確認用の表示（?debug）のときだけ出す */}
-      <Leva hidden={!params.debug || params.clean} />
+      {params.debug && <TuningPanel hidden={params.clean} />}
       <ViewerInput debug={params.debug} />
       {params.debug && <DebugHud />}
       {params.debug && <GazePlot />}
-      {!params.clean && <LoadingScreen />}
       {!params.clean && <EntryModal />}
       <ExhibitControls hidden={params.clean} />
       {PERF_ON && <PerfHud />}

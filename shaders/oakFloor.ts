@@ -1,4 +1,4 @@
-import type { Texture } from "three";
+import { Color, type Texture, Vector2, Vector3 } from "three";
 import {
   cameraPosition,
   dot,
@@ -6,6 +6,7 @@ import {
   float,
   floor,
   fract,
+  int,
   luminance,
   max,
   min,
@@ -18,6 +19,7 @@ import {
   sin,
   smoothstep,
   texture,
+  uniformArray,
   uv,
   vec2,
   vec3,
@@ -82,54 +84,57 @@ type PoolLight = {
   direction: Node<"vec3">;
   // 円錐の縁と、ぼけ始めの角度の cos
   cone: Node<"vec2">;
-  radiance: Node<"vec3">;
+  radiance: Node<"color">;
 };
 
-const poolLight = (s: SpotUniforms): PoolLight => ({
-  position: s.position,
-  direction: s.direction,
-  cone: vec2(s.coneCos, s.penumbraCos),
-  radiance: s.radiance as unknown as Node<"vec3">,
-});
-// 灯の少ない壁の、余った枠（円錐に入ることが無い）
-const NO_LIGHT: PoolLight = {
-  position: vec3(0, 0, 0),
-  direction: vec3(0, -1, 0),
-  cone: vec2(2, 3),
-  radiance: vec3(0, 0, 0),
-};
+const SIDES = ["minX", "maxX", "minZ", "maxZ"] as const;
 
-// 映り込む先の壁の灯を選ぶ。全部の灯を計算せず、当たった壁の灯の数だけで済ませる
-function poolsAt(
-  pools: SpotUniforms[] | WallPools,
-  hitsX: Node<"bool">,
-  towardMaxX: Node<"bool">,
-  towardMaxZ: Node<"bool">,
-): PoolLight[] {
-  if (Array.isArray(pools)) return pools.map(poolLight);
-  const count = Math.max(...Object.values(pools).map((list) => list.length));
-  return Array.from({ length: count }, (_, i) => {
-    const on = (side: keyof WallPools) =>
-      pools[side][i] ? poolLight(pools[side][i]) : NO_LIGHT;
-    const [minX, maxX, minZ, maxZ] = [
-      on("minX"),
-      on("maxX"),
-      on("minZ"),
-      on("maxZ"),
-    ];
-    const pick = <K extends keyof PoolLight>(key: K) =>
-      select(
-        hitsX,
-        select(towardMaxX, maxX[key], minX[key]),
-        select(towardMaxZ, maxZ[key], minZ[key]),
-      ) as unknown as PoolLight[K];
-    return {
-      position: pick("position"),
-      direction: pick("direction"),
-      cone: pick("cone"),
-      radiance: pick("radiance"),
-    };
-  });
+// 映り込む先の壁の灯を引く関数を作る。全部の灯を計算せず、当たった壁の灯の数だけで済ませる。
+// 灯は 1 本の配列に壁の側の順で並べ、番号で引く（項目ごとに select で選ぶと、場面の描画の半分近くをこの床が占めた）
+function poolLookup(pools: SpotUniforms[] | WallPools) {
+  const sides = Array.isArray(pools) ? [pools] : SIDES.map((id) => pools[id]);
+  const count = Math.max(...sides.map((list) => list.length));
+  // 灯の少ない壁の、余った枠（円錐に入ることが無い）
+  const slots = sides.flatMap((list) =>
+    Array.from({ length: count }, (_, i) => list[i] ?? null),
+  );
+  // 灯の uniform が持つ値そのもの（写しではなく）を並べる。灯の強さや向きを後から変えると、ここも変わる
+  const position = uniformArray<"vec3">(
+    slots.map((s) => s?.position.value ?? new Vector3()),
+  );
+  const direction = uniformArray<"vec3">(
+    slots.map((s) => s?.direction.value ?? new Vector3(0, -1, 0)),
+  );
+  const cone = uniformArray<"vec2">(
+    slots.map((s) => s?.cone.value ?? new Vector2(2, 3)),
+  );
+  const radiance = uniformArray<"color">(
+    slots.map((s) => s?.radiance.value ?? new Color(0, 0, 0)),
+    "color",
+  );
+  return (
+    hitsX: Node<"bool">,
+    towardMaxX: Node<"bool">,
+    towardMaxZ: Node<"bool">,
+  ): PoolLight[] => {
+    const side = Array.isArray(pools)
+      ? int(0)
+      : select(
+          hitsX,
+          select(towardMaxX, int(1), int(0)),
+          select(towardMaxZ, int(3), int(2)),
+        );
+    const first = side.mul(count).toVar();
+    return Array.from({ length: count }, (_, i) => {
+      const at = first.add(i);
+      return {
+        position: position.element(at),
+        direction: direction.element(at),
+        cone: cone.element(at),
+        radiance: radiance.element(at),
+      };
+    });
+  };
 }
 
 export function oakFloorNodes(
@@ -261,6 +266,7 @@ export function oakFloorNodes(
     const SAMPLES = 4;
     let irradiance: Node<"vec3"> = vec3(0, 0, 0);
     let tSum: Node<"float"> = float(0);
+    const poolsAt = poolLookup(pools);
     for (let i = 0; i < SAMPLES; i++) {
       const r = mirror
         .add(vec3(0, spread.mul(i / (SAMPLES - 1)), 0))
@@ -286,7 +292,6 @@ export function oakFloorNodes(
       );
       // 部屋を回していれば、灯の並びは回す前の壁の側で引く
       for (const s of poolsAt(
-        pools,
         hitsX,
         r.x.mul(facing).greaterThan(0),
         r.z.mul(facing).greaterThan(0),
