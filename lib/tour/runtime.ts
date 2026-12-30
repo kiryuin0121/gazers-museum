@@ -26,6 +26,8 @@ export const tourRuntime = {
   focus: new Vector3(),
   // 鮮明に見せる奥行き（目からの距離、cm。手前と奥）。止まっているときは null
   sharp: null as [number, number] | null,
+  // 隣の部屋の奥の戸口の先を、弱いぼけで見せる距離（目から、cm）と割合。止まっているときは割合 0
+  backdrop: { distance: 200, weight: 0 },
   // 下描きから仕上がっていく途中の枠の id（その間は、まばたきをしない）
   revealing: null as string | null,
   // 視線の周りのぼけ: 鮮明なままにする広さ（視線からの距離、cm）と、その外のぼけの強さ（0 で無し）。

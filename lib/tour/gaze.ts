@@ -5,6 +5,7 @@ import {
   WALL_THICKNESS_CM,
 } from "@/lib/galleryRoom";
 import {
+  FAR_SILL_Z,
   NEAR_SILL_Z,
   NEXT_ROOM,
   NEXT_ROOM_START_Z,
@@ -29,6 +30,8 @@ const BLUR_RANGE_CM = 250;
 const RANGE_GROWTH = 1.1;
 // 見ている所は、ピント合わせが追いつくまでの間も、最もぼける距離の 1/5 より手前に置く
 const SHARP_MARGIN = 5;
+// 奥の部屋のさらに先は、最もぼける距離のこの分の 1 に置く（絵柄が読める、弱いぼけ）
+const BACKDROP_MARGIN = 4;
 
 // 視線の周りのぼけ: 同じ壁に並ぶ、見ていない絵を柔らかくする。鮮明な広さの何倍の所で最も強くなるかと、
 // 強さの上限（最もぼける距離に対する割合）。強くすると、画面が丸く切り抜かれて見える
@@ -42,6 +45,17 @@ export function blurRange(focus: number, sharp: [number, number]): number {
     BLUR_RANGE_CM * Math.max(1, (focus / BLUR_RANGE_CM) ** RANGE_GROWTH),
     gap * SHARP_MARGIN,
   );
+}
+
+// 合焦面より奥の、最もぼけるまでの距離。遠くを見ている目は、その奥もほとんどぼけない。
+// backdrop: 隣の部屋の奥の戸口の先を、弱いぼけで見せる距離（cm）と割合（0〜1）
+export function rangeBehind(
+  range: number,
+  focus: number,
+  backdrop: { distance: number; weight: number },
+): number {
+  const wide = Math.max(range, (backdrop.distance - focus) * BACKDROP_MARGIN);
+  return range + (wide - range) * backdrop.weight;
 }
 
 // 壁の絵の位置と、絵の面の向き（部屋の座標、隣の部屋を回していないとき）
@@ -81,41 +95,59 @@ export function sightFrom(
 // 視線からこの角度（ラジアン）の内なら絵の所まで、外へ離れるにつれて壁の距離へ戻す。
 // 一番近い 1 枚だけを選ぶと、選ぶ絵が替わる間、どの絵も鮮明でなくなる
 const NOTICE: [number, number] = [(34 * Math.PI) / 180, (52 * Math.PI) / 180];
+// 近くに絵が無いときは、一番近い絵の角度にこの分を足した範囲まで広げる。その絵が NOTICE_MOST より外なら広げない
+const NOTICE_BEYOND: [number, number] = [
+  (6 * Math.PI) / 180,
+  (18 * Math.PI) / 180,
+];
+const NOTICE_MOST = (62 * Math.PI) / 180;
 // 視線の周りで鮮明に見える広さ（視線からの角度、ラジアン）。視線が絵と絵の間に落ちたときは、一番近い絵へ
 // 届くように、その絵までの角度のこの割合まで広げる
 export const CLEAR_ANGLE = (11 * Math.PI) / 180;
-const CLEAR_MOST = (20 * Math.PI) / 180;
+const CLEAR_MOST = (24 * Math.PI) / 180;
 const CLEAR_TO_PICTURE = 0.65;
 // 鮮明に見せる奥行きの、手前と奥の距離の逆数と、鮮明に見える広さ。wall: 当たっている壁までの距離の逆数
 export function noticed(
   sights: Sight[],
   x: number,
   z: number,
+  // 視線の向きと、頭の向き
   yaw: number,
+  head: number,
   roomTurned: boolean,
   wall: number,
-): { near: number; far: number; clear: number } {
-  let nearest = 0;
+): { near: number; far: number; clear: number; nearest: number } {
+  const seen = sights.flatMap((sight) => {
+    const from = sightFrom(sight, x, z, yaw, roomTurned);
+    if (!from) return [];
+    const fromHead = sightFrom(sight, x, z, head, roomTurned)?.angle ?? 0;
+    return [{ ...from, fromHead: Math.min(fromHead, Math.PI / 3) }];
+  });
+  const nearest = Math.min(Math.PI, ...seen.map((s) => s.angle));
+  // 近くに絵が無ければ、一番近い 1 枚が入るまで広げる
+  const reach: [number, number] = [
+    Math.max(NOTICE[0], nearest + NOTICE_BEYOND[0]),
+    Math.max(NOTICE[1], nearest + NOTICE_BEYOND[1]),
+  ];
   let near = wall;
   let far = wall;
-  for (const sight of sights) {
-    const seen = sightFrom(sight, x, z, yaw, roomTurned);
-    if (!seen) continue;
-    nearest = nearest === 0 ? seen.angle : Math.min(nearest, seen.angle);
-    const weight = 1 - smoothstep(...NOTICE, seen.angle);
-    // ぼけは画面の奥行きで決まるので、視線の向きに測った距離にする
-    const depth = Math.max(30, seen.distance * Math.cos(seen.angle));
-    const at = wall + (1 / depth - wall) * weight;
-    near = Math.max(near, at);
-    far = Math.min(far, at);
-  }
-  // 近くに絵が無ければ、広げない
-  const reach =
-    CLEAR_TO_PICTURE * nearest * (1 - smoothstep(...NOTICE, nearest));
+  if (nearest < NOTICE_MOST)
+    for (const { angle, distance, fromHead } of seen) {
+      const weight = 1 - smoothstep(...reach, angle);
+      // ぼけは画面の奥行きで決まるので、頭の向きに測った距離にする
+      const depth = Math.max(30, distance * Math.cos(fromHead));
+      const at = wall + (1 / depth - wall) * weight;
+      near = Math.max(near, at);
+      far = Math.min(far, at);
+    }
   return {
+    nearest,
     near,
     far,
-    clear: Math.min(CLEAR_MOST, Math.max(CLEAR_ANGLE, reach)),
+    clear: Math.min(
+      CLEAR_MOST,
+      Math.max(CLEAR_ANGLE, CLEAR_TO_PICTURE * nearest),
+    ),
   };
 }
 
@@ -168,8 +200,64 @@ export function wallDistance(
   return distance;
 }
 
+// 視線が出入り口に入る手前から、向こうの部屋へピントを移し始める。視線から開口までの角度（ラジアン）
+const DOOR_NEAR: [number, number] = [(4 * Math.PI) / 180, (20 * Math.PI) / 180];
+const DOOR_STEP = Math.PI / 180;
+
+// 視線の近くにある出入り口の、向こうの壁までの距離（cm）と、そこへ目を移している割合（0〜1）
+export function doorAhead(
+  x: number,
+  z: number,
+  yaw: number,
+): { distance: number; weight: number } {
+  // 敷居の厚みの中では、向いている側の部屋の壁
+  if (Math.abs(z - NEAR_SILL_Z) <= WALL_THICKNESS_CM / 2)
+    return { distance: wallDistance(x, z, yaw, true), weight: 1 };
+  // 開口の両端の向きから、この角度より離れていれば、近くに無い
+  const depth = NEAR_SILL_Z - z;
+  const left = wrapAngle(Math.atan2(-OPEN - x, depth) - yaw);
+  const right = wrapAngle(Math.atan2(OPEN - x, depth) - yaw);
+  const around =
+    left * right < 0 && Math.abs(left - right) < Math.PI
+      ? 0
+      : Math.min(Math.abs(left), Math.abs(right));
+  if (around > DOOR_NEAR[1])
+    return { distance: wallDistance(x, z, yaw, false), weight: 0 };
+  for (let off = 0; off < DOOR_NEAR[1]; off += DOOR_STEP)
+    for (const side of off === 0 ? [1] : [1, -1]) {
+      const to = yaw + side * off;
+      const distance = wallDistance(x, z, to, true);
+      if (distance - wallDistance(x, z, to, false) > 1)
+        return { distance, weight: 1 - smoothstep(...DOOR_NEAR, off) };
+    }
+  return { distance: wallDistance(x, z, yaw, false), weight: 0 };
+}
+
+// 隣の部屋の奥の戸口の先（展示室の写し）の、奥の壁までの距離（cm）と、視線がその戸口に近い割合（0〜1）
+export function backdropAhead(
+  x: number,
+  z: number,
+  yaw: number,
+): { distance: number; weight: number } {
+  const depth = FAR_SILL_Z - z;
+  const end = 2 * TURN_CENTER_Z - BACK_WALL_Z - z;
+  // 開口の両端の向き。視線がその間なら 0、外なら近いほうの端までの角度
+  const left = wrapAngle(Math.atan2(-OPEN - x, depth) - yaw);
+  const right = wrapAngle(Math.atan2(OPEN - x, depth) - yaw);
+  const off =
+    left * right < 0 && Math.abs(left - right) < Math.PI
+      ? 0
+      : Math.min(Math.abs(left), Math.abs(right));
+  return {
+    distance: Math.max(30, end),
+    weight: depth > 0 ? 1 - smoothstep(...DOOR_NEAR, off) : 0,
+  };
+}
+
 // 頭の向き yaw と、見たい向き want から、目の向き
-export function eyeYaw(yaw: number, want: number): number {
+// most: 画面の外を見ないための上限（stops.ts の gazeAngle）
+export function eyeYaw(yaw: number, want: number, most: number): number {
   const lead = wrapAngle(want - yaw);
-  return yaw + EYE_LEAD * Math.tanh(lead / EYE_LEAD);
+  const limit = Math.min(EYE_LEAD, most);
+  return yaw + limit * Math.tanh(lead / limit);
 }

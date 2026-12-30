@@ -32,6 +32,14 @@ const LIMIT = {
   dull: 0.25,
   // 視線のまわりに実際に映っている面が、どこも鮮明でない時間（秒）。画面全体がぼけて見える
   haze: 0.2,
+  // 絵か出入り口の奥が映っているのに、どれも鮮明でなく、壁紙だけが鮮明な時間（秒）
+  paper: 0.15,
+  // 途中で行き先を変えたとき。振り向きが逆になり、目を合わせ直す分（人の目で約 0.4 秒）を許す
+  paperChanged: 0.4,
+  // 歩き出しで一度速まった後の、速さの落ち込み（cm/s）。足が止まって見える
+  falter: 4,
+  // 縦長の画面で、歩き出して 3 秒より後に、行く先の絵の中ほどが端で切れている時間（秒）
+  cut: 0.6,
   // 一度見えた行く先の作品が、画面から外れている時間（秒。途中で向き直らないとき）
   lost: 0.2,
   // 目の位置の加速（cm/s²。歩の揺れをならした値）。体の位置だけ見ると、頭を回した分の目の動きの段が分からない
@@ -111,11 +119,15 @@ export function inspect(
     defocus: 0,
     dull: 0,
     haze: 0,
+    paper: 0,
+    falter: 0,
+    cut: 0,
     lost: 0,
     slide: 0,
   };
   let unfocused = 0;
   let hazy = 0;
+  let papery = 0;
   let found = 0;
   let missing = 0;
   for (let i = 1; i < frames.length; i++) {
@@ -164,6 +176,8 @@ export function inspect(
     n.dull = Math.max(n.dull, unfocused);
     hazy = a.haze > 0.3 ? hazy + 1 / FPS : 0;
     n.haze = Math.max(n.haze, hazy);
+    papery = a.paper > 0.35 ? papery + 1 / FPS : 0;
+    n.paper = Math.max(n.paper, papery);
     // 続けて 0.3 秒見えたら、見つけたとみなす
     if (a.goalSeen) {
       found += 1 / FPS;
@@ -259,6 +273,22 @@ export function inspect(
       at(i - gapFrames) + at(i + gapFrames) - 2 * at(i);
     n.slide = Math.max(n.slide, Math.hypot(bend(eyeX), bend(eyeZ)) * 100);
   }
+  // 速さの落ち込み: 前の最大と後の最大の、低いほうからの差（前後 0.2 秒でならす）
+  const pace = frames.map((_, i) => {
+    const near = frames
+      .slice(Math.max(0, i - 12), i + 13)
+      .filter((f) => !f.flipped);
+    return near.reduce((sum, f) => sum + f.speed, 0) / near.length;
+  });
+  const later = [...pace];
+  for (let i = later.length - 2; i >= 0; i--)
+    later[i] = Math.max(later[i], later[i + 1]);
+  let fastest = 0;
+  pace.forEach((v, i) => {
+    fastest = Math.max(fastest, v);
+    n.falter = Math.max(n.falter, Math.min(fastest, later[i]) - v);
+  });
+  n.cut = frames.filter((f) => f.t > 3 && f.goalCut).length / FPS;
   n.turns = reversals(rates, 3, 1 / FPS);
   // 上下の往復: 始めと終わりの間から外れた分
   const pitches = frames.map((f) => f.pitch * DEG);
@@ -285,6 +315,9 @@ export function inspect(
       | "defocus"
       | "dull"
       | "haze"
+      | "paper"
+      | "falter"
+      | "cut"
       | "lost"
       | "slide",
   ) => {
@@ -295,6 +328,9 @@ export function inspect(
   over("accel");
   over("defocus");
   over("haze");
+  if (single) over("paper");
+  else if (n.paper > LIMIT.paperChanged)
+    problems.push(`paper ${n.paper.toFixed(2)}`);
   if (single) {
     over("strafe");
     if (near) {
@@ -308,6 +344,9 @@ export function inspect(
     over("nod");
     if (n.jamb > 1e8) over("dull");
     over("slide");
+    if (aspect < 0.7) over("cut");
+    // 絵へ寄っている途中から歩き出すときは一度止まり、離れた作品へは部屋の角を曲がる所で遅くなる
+    if (near && frames[1].speed < 5) over("falter");
     if (near) over("lost");
     over("lateral");
     over("blind");

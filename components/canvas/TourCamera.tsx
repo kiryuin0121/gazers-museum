@@ -79,6 +79,7 @@ export default function TourCamera({
     tourRuntime.approaching = index;
     tourRuntime.focus.set(...stops[index].frame.center);
     tourRuntime.sharp = null;
+    tourRuntime.backdrop.weight = 0;
     setUi({ stopId: stops[index].id, walking: false });
   }, [stops, walker, setUi]);
 
@@ -178,6 +179,9 @@ export default function TourCamera({
     tourRuntime.roomTurned = walker.roomTurned();
     tourRuntime.focus.copy(out.focus);
     tourRuntime.sharp = out.arrived === null ? out.sharp : null;
+    tourRuntime.backdrop.distance = out.backdrop.distance;
+    tourRuntime.backdrop.weight =
+      out.arrived === null ? out.backdrop.weight : 0;
     tourRuntime.around.clearCm = out.clearCm;
     tourRuntime.around.strength = out.around;
     tourRuntime.approaching = out.approaching;

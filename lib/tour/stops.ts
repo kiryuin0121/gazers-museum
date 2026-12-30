@@ -25,6 +25,8 @@ export type TourStop = {
   still: boolean;
   // 歩いて近づくとき、見つけた作品を視線からこの角度（ラジアン）より外へは外さない。縦長の画面では狭い
   holdAngle: number;
+  // 視線が頭の向きより先へ動く角度の上限（ラジアン）。画面の外は見ない
+  gazeAngle: number;
   // 作品を照らすスポットライト
   spot: VirtualSpot;
 };
@@ -104,9 +106,12 @@ export function farthestInRoom(
     : room / Math.tan(angle);
 }
 
-// 見つけた作品を外さない角度（ラジアン）と、画面の横の画角の半分に対する割合の上限
+// 見つけた作品を外さない角度の上限（ラジアン）。頭の向きをならす分（lib/tour/heading.ts。約 10 度）だけ
+// 外へずれるので、画面の横の画角の半分に対する割合から、その分を引いておく
 const HOLD_ANGLE = (15 * Math.PI) / 180;
-const HOLD_IN_VIEW = 0.5;
+const HOLD_IN_VIEW = 0.8;
+const HOLD_SLACK = (10 * Math.PI) / 180;
+const GAZE_IN_VIEW = 0.5;
 
 export function tourStops(
   placed: PlacedHanging[],
@@ -116,7 +121,10 @@ export function tourStops(
   const halfH = Math.atan(
     Math.tan((STANDING_FOV_DEG * Math.PI) / 360) * aspect,
   );
-  const holdAngle = Math.min(HOLD_ANGLE, halfH * HOLD_IN_VIEW);
+  const holdAngle = Math.min(
+    HOLD_ANGLE,
+    Math.max(0, halfH * HOLD_IN_VIEW - HOLD_SLACK),
+  );
   return STOP_ORDER.map((id) => {
     const found = placed.find((p) => p.hanging.id === id);
     if (!found) throw new Error(`${id} が展示室にありません`);
@@ -200,6 +208,7 @@ export function tourStops(
         : null,
       still: !painting,
       holdAngle,
+      gazeAngle: halfH * GAZE_IN_VIEW,
       spot: found.spot,
     };
   });

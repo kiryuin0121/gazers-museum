@@ -16,6 +16,7 @@ import {
   AROUND_REACH,
   blurRange,
   FOCUS_RATE,
+  rangeBehind,
   sightFrom,
   sightsOf,
   wallDistance,
@@ -89,8 +90,12 @@ export type Frame = {
   dull: number;
   // 視線のまわり 15 度の内に実際に映っている面（壁と、出入り口の向こうの壁）のうち、一番鮮明な所のぼけ
   haze: number;
+  // 画面に映っている絵と、出入り口の奥のうち、一番鮮明な物のぼけ。端で切れた絵しか映っていなければ 0
+  paper: number;
   // 行く先の作品が、画面に映っているか（幅 60cm の額縁の端まで。別の部屋にあるときは false）
   goalSeen: boolean;
+  // 行く先の絵が映っているが、中ほど（中心から 15cm まで）が画面の端で切れている
+  goalCut: boolean;
   turned: boolean;
   // 見る人の座標が回ったフレームと、隣の部屋が回ったフレーム
   flipped: boolean;
@@ -100,6 +105,8 @@ export type Frame = {
 export type Move = { at: number; step?: 1 | -1; to?: number };
 
 export const FPS = 60;
+// 頭の向きからこの角度より外の絵は、横長の画面でも端で切れている
+const WHOLE_ANGLE = (35 * Math.PI) / 180;
 
 export function trace(options: {
   aspect: number;
@@ -200,14 +207,22 @@ export function trace(options: {
         : focus + (depth - focus) * (1 - Math.exp(-FOCUS_RATE / FPS));
     const reach = blurRange(focus, sharp);
     range = Math.max(reach, range + (reach - range) * (1 - Math.exp(-3 / FPS)));
-    const blurAt = (d: number) => smoothstep(0, 1, Math.abs(d - focus) / range);
+    const behind = rangeBehind(range, focus, out.backdrop);
+    // 合焦面からの離れ具合（1 で最もぼける。手前と奥で幅が違う）
+    const awayAt = (d: number) =>
+      Math.abs(d - focus) / (d > focus ? behind : range);
+    const blurAt = (d: number) => smoothstep(0, 1, awayAt(d));
     // 視線の周りのぼけは、components/canvas/Effects.tsx の beside と同じ計算
     const aim = Math.atan2(fx, fz);
     let central = false;
+    // 画面の端で切れていない絵のぼけ
+    const whole: number[] = [];
     const inView = sights.flatMap((s) => {
       const { x: ex, z: ez } = out.position;
       const seen = sightFrom(s, ex, ez, out.yaw, walker.roomTurned());
-      if (!seen || seen.angle > halfFov) return [];
+      // 額縁の端（幅 60cm とみなす）が映っていれば数える
+      if (!seen || seen.angle > halfFov + Math.atan2(30, seen.distance) * 0.7)
+        return [];
       if (seen.angle < Math.PI / 6) central = true;
       const offset = sightFrom(s, ex, ez, aim, walker.roomTurned())?.angle ?? 0;
       const clear = out.clearCm / depth;
@@ -215,8 +230,10 @@ export function trace(options: {
         smoothstep(clear, clear * AROUND_REACH, Math.tan(offset)) *
         out.around *
         AROUND_MOST;
-      const away = Math.abs(seen.distance * Math.cos(seen.angle) - focus);
-      return [smoothstep(0, 1, away / range + beside)];
+      const away = awayAt(seen.distance * Math.cos(seen.angle));
+      const blurred = smoothstep(0, 1, away + beside);
+      if (seen.angle < WHOLE_ANGLE) whole.push(blurred);
+      return [blurred];
     });
     const { x: ex, z: ez } = out.position;
     const wide = Math.min(Math.PI / 12, halfFov);
@@ -226,6 +243,20 @@ export function trace(options: {
         return blurAt(wallDistance(ex, ez, to, true) * Math.cos(to - out.yaw));
       }),
     );
+    // 出入り口の奥: 画面を横に 21 本に分け、開口を抜ける向きの奥の面
+    const doorway = Array.from({ length: 21 }, (_, k) => {
+      const to = out.yaw + (k / 10 - 1) * halfFov;
+      const open = wallDistance(ex, ez, to, true);
+      if (open - wallDistance(ex, ez, to, false) < 1) return 1;
+      const clear = out.clearCm / depth;
+      const beside =
+        smoothstep(clear, clear * AROUND_REACH, Math.tan(Math.abs(to - aim))) *
+        out.around *
+        AROUND_MOST;
+      const away = awayAt(open * Math.cos(to - out.yaw));
+      return smoothstep(0, 1, away + beside);
+    });
+    const through = doorway.filter((b) => b < 1);
     const goalFrame = stops[walker.goalIndex()].frame;
     const goalSight = sightFrom(
       { x: goalFrame.center[0], z: goalFrame.center[2], yaw: goalFrame.yaw },
@@ -236,6 +267,12 @@ export function trace(options: {
     );
     frames.push({
       haze,
+      paper:
+        whole.length + through.length > 0 ? Math.min(...inView, ...through) : 0,
+      goalCut:
+        goalSight !== null &&
+        goalSight.angle < halfFov + Math.atan2(60, 2 * goalSight.distance) &&
+        goalSight.angle > halfFov - Math.atan2(15, goalSight.distance),
       goalSeen:
         goalSight !== null &&
         goalSight.angle < halfFov + Math.atan2(60, 2 * goalSight.distance),

@@ -36,6 +36,7 @@ import {
   AROUND_REACH,
   blurRange,
   FOCUS_RATE,
+  rangeBehind,
 } from "@/lib/tour/gaze";
 import { tourRuntime } from "@/lib/tour/runtime";
 import { compileGate } from "./ReadyProbe";
@@ -74,7 +75,15 @@ export default function Effects({
   // 合焦する距離（カメラの向きに沿った距離、cm）。毎フレーム、絵までの距離に追従させる
   const focus = useMemo(() => uniform(200), []);
   // ぼけ方: 合焦面から離れて最もぼけるまでの距離（cm）と、ぼけの大きさ
-  const blur = useMemo(() => ({ range: uniform(250), scale: uniform(0) }), []);
+  // （手前と奥で別に持つ）
+  const blur = useMemo(
+    () => ({
+      range: uniform(250),
+      behind: uniform(250),
+      scale: uniform(0),
+    }),
+    [],
+  );
   // 視線の当たる所: 画面の上の位置（左上が原点、0〜1）と、鮮明な広さ（画面の高さに対する割合）、強さ
   const around = useMemo(
     () => ({
@@ -116,6 +125,8 @@ export default function Effects({
       .sub(around.center)
       .mul(vec2(around.aspect, 1))
       .length();
+    const signed = scenePass.getViewZNode().negate().sub(focus);
+    const range = select(signed.greaterThan(0), blur.behind, blur.range);
     // 視線から離れた所は、合焦面からの距離に、この分（cm）を足してぼかす
     const beside = smoothstep(
       around.clear,
@@ -124,12 +135,8 @@ export default function Effects({
     )
       .mul(around.strength)
       .mul(AROUND_MOST)
-      .mul(blur.range);
-    const defocus = smoothstep(
-      0,
-      blur.range,
-      scenePass.getViewZNode().negate().sub(focus).abs().add(beside),
-    );
+      .mul(range);
+    const defocus = smoothstep(0, range, signed.abs().add(beside));
     const peak = max(max(color.r, color.g), color.b);
     const limit = mix(float(8), float(BLURRED_PEAK), defocus.mul(4).min(1));
     const tamed = vec4(
@@ -145,7 +152,7 @@ export default function Effects({
               tamed,
               scenePass.getViewZNode(),
               focus,
-              blur.range as unknown as ReturnType<typeof float>,
+              range as unknown as ReturnType<typeof float>,
               // 標準（1）の強さは、ユーザーが比較画像の弱と強の中間を選んだもの
               blur.scale as unknown as ReturnType<typeof float>,
               // 型の定義では vec4 のノードとして扱えないが、描画の結果の色（vec4）を返す
@@ -220,6 +227,10 @@ export default function Effects({
         (range > blur.range.value
           ? 1
           : 1 - Math.exp(-3 * Math.min(delta, 0.1)));
+      blur.behind.value =
+        focusTarget === "tour"
+          ? rangeBehind(blur.range.value, focus.value, tourRuntime.backdrop)
+          : blur.range.value;
     }
     // 前倒しのコンパイルの間は描かない（読み込み画面の下なので見えない。ReadyProbe）
     if (compileGate.compiling) return;
