@@ -6,15 +6,15 @@
 //          奥の壁（z = BACK_WALL_Z）
 //     [カスティリオーネ] [モナリザ] [キルトの袖]
 //   左の壁                               右の壁
-//   [シャポー]                           [牛乳を注ぐ女]
-//   [絵画芸術]                           [耳飾りの少女]
-//   [笑う騎士]                           [天秤を持つ女]
-//   [自画像]
-//     [インファンタ][アルノルフィーニ] 入口 [kiritan]
+//   [kiritan]                            [牛乳を注ぐ女]
+//   [シャポー]                           [耳飾りの少女]
+//   [自画像]                             [天秤を持つ女]
+//     [インファンタ][アルノルフィーニ] 入口 [笑う騎士][絵画芸術]
 //          手前の壁（入口）
 //
-// 止まって鑑賞する 3 枚は、右回りに歩いて順に出会い、最後の 1 枚の隣の入口から次の部屋へ出る並び（2026-12-30）。
-// kiritan が耳飾りの少女の向かいの壁にあったときは、毎回、真後ろへ向き直って部屋を横切っていた
+// kiritan は左の壁の奥寄りに掛ける（2026-12-30）。左の壁の真ん中だと、入口の壁に沿って斜めに敷居をまたぐ
+// （敷居の正面から 39°。奥寄りなら 32°）。
+// シャポーは、kiritan の前に立ったとき、額縁が画面の端に入らない所まで離す
 
 export type WallId = "back" | "right" | "front" | "left";
 
@@ -223,8 +223,8 @@ export const HANGINGS: Hanging[] = [
   ),
   dummy(
     "laughing-cavalier",
-    "left",
-    -80,
+    "front",
+    -200,
     "笑う騎士",
     "フランス・ハルス",
     67.3,
@@ -233,8 +233,8 @@ export const HANGINGS: Hanging[] = [
   ),
   dummy(
     "art-of-painting",
-    "left",
-    90,
+    "front",
+    -370,
     "絵画芸術",
     "フェルメール",
     100,
@@ -264,7 +264,7 @@ export const HANGINGS: Hanging[] = [
   dummy(
     "rembrandt-self-portrait",
     "left",
-    -238,
+    -230,
     "自画像",
     "レンブラント",
     66,
@@ -273,8 +273,8 @@ export const HANGINGS: Hanging[] = [
   ),
   {
     id: "kiritan",
-    wall: "front",
-    along: -290,
+    wall: "left",
+    along: 165,
     centerHeight: EYE_LINE_CM,
     kind: "stop",
     title: "kiryuin0121",
@@ -287,7 +287,7 @@ export const HANGINGS: Hanging[] = [
   dummy(
     "chapeau-de-paille",
     "left",
-    250,
+    -60,
     "麦わら帽子",
     "ルーベンス",
     54.6,

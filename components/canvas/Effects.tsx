@@ -28,26 +28,20 @@ import {
   RenderPipeline,
   Vector2,
   Vector3,
-  Vector4,
   type WebGPURenderer,
 } from "three/webgpu";
 import { averageBokeh } from "@/lib/averageBokeh";
+import {
+  AROUND_MOST,
+  AROUND_REACH,
+  blurRange,
+  FOCUS_RATE,
+} from "@/lib/tour/gaze";
 import { tourRuntime } from "@/lib/tour/runtime";
 import { compileGate } from "./ReadyProbe";
 
-// 合焦面から離れて最もぼけるまでの距離（cm）と、ぼけの大きさ。歩いている間も弱めない
-// （2026-12-30: 歩く間だけ弱めたら、見ようとしていない絵にまでピントが合い、没入感が無いと言われた）
-const BLUR_RANGE_CM = 250;
+// ぼけの大きさ。合焦面から離れて最もぼけるまでの距離は lib/tour/gaze.ts の blurRange
 const BLUR_SCALE = 11;
-// 見つめている絵の外のぼけ。同じ壁に並ぶ隣の絵は合焦面からの距離が同じなので、距離だけではぼけない。
-// 目は見つめている所しか鮮明に見えないので、絵から離れるほど、奥へ離れたのと同じようにぼかす。
-// 額縁の角までの距離に対する割合。ここまでは鮮明（その外のぼけの強まり方は lib/tour/walker.ts）
-const REGARD_CLEAR = 1.15;
-// 何も見つめていない間の、全体のぼけ（合焦面から離れた距離に直した割合）。
-// これが無いと、すぐ脇を通る絵が、たまたま焦点の距離に入ってくっきり見える
-const IDLE_BLUR = 0.9;
-// 何も見つめていない間の、ぼけの大きさの割合。強いままだと、画面のどこも読み取れず、故障に見える
-const IDLE_SCALE = 0.75;
 // ぼけた所の明るさの上限（リニア）
 const BLURRED_PEAK = 0.7;
 
@@ -80,25 +74,14 @@ export default function Effects({
   // 合焦する距離（カメラの向きに沿った距離、cm）。毎フレーム、絵までの距離に追従させる
   const focus = useMemo(() => uniform(200), []);
   // ぼけ方: 合焦面から離れて最もぼけるまでの距離（cm）と、ぼけの大きさ
-  const blur = useMemo(
-    () => ({ range: uniform(BLUR_RANGE_CM), scale: uniform(0) }),
-    [],
-  );
-  // 見つめている絵の、画面の上の中心（左上が原点、0〜1）と、縁までの距離・
-  // ぼけが強まる幅（画面の高さに対する割合）、強さ
-  const regard = useMemo(
+  const blur = useMemo(() => ({ range: uniform(250), scale: uniform(0) }), []);
+  // 視線の当たる所: 画面の上の位置（左上が原点、0〜1）と、鮮明な広さ（画面の高さに対する割合）、強さ
+  const around = useMemo(
     () => ({
       center: uniform(new Vector2(0.5, 0.5)),
-      radius: uniform(1),
-      fade: uniform(1),
+      clear: uniform(1),
       aspect: uniform(1),
-      // 縦に長い物（出入り口）なら 1。画面ではなく部屋の中の横の距離（cm）で測る
-      // （画面で測ると、斜めから見たとき、縮んで見える奥の壁の絵まで鮮明な範囲に入る）
-      tall: uniform(0),
-      // 画素のカメラの座標から、部屋の横の位置（中心からの cm）を求める行と、画面の半分の大きさ（奥行き 1 あたり）
-      across: uniform(new Vector4()),
-      half: uniform(new Vector2(1, 1)),
-      share: uniform(1),
+      strength: uniform(0),
     }),
     [],
   );
@@ -129,23 +112,19 @@ export default function Effects({
     ) as unknown as typeof rawColor;
     // ぼかしの処理は、周りの画素の最大値を残す。金の額縁の 1 画素だけの照り返しが光の粒に広がって
     // きらめくので、ぼける所ほど、明るさの上限を下げてから渡す（合焦した所は変えない）
-    const onScreen = uv()
-      .sub(regard.center)
-      .mul(vec2(regard.aspect, 1))
+    const offGaze = uv()
+      .sub(around.center)
+      .mul(vec2(around.aspect, 1))
       .length();
-    const depth = scenePass.getViewZNode().negate();
-    const spot = uv().mul(2).sub(1).mul(vec2(1, -1)).mul(regard.half);
-    const inRoom = regard.across
-      .dot(vec4(spot.mul(depth), depth.negate(), 1))
-      .abs();
-    const offAxis = mix(onScreen, inRoom, regard.tall);
-    const outside = smoothstep(
-      regard.radius,
-      regard.radius.add(regard.fade),
-      offAxis,
-    );
-    // 見つめている物の外は、合焦面からの距離に、この分（cm）を足してぼかす
-    const beside = mix(float(IDLE_BLUR), outside, regard.share).mul(blur.range);
+    // 視線から離れた所は、合焦面からの距離に、この分（cm）を足してぼかす
+    const beside = smoothstep(
+      around.clear,
+      around.clear.mul(AROUND_REACH),
+      offGaze,
+    )
+      .mul(around.strength)
+      .mul(AROUND_MOST)
+      .mul(blur.range);
     const defocus = smoothstep(
       0,
       blur.range,
@@ -201,7 +180,7 @@ export default function Effects({
     focusTarget,
     focus,
     blur,
-    regard,
+    around,
   ]);
 
   useEffect(() => () => pipeline.dispose(), [pipeline]);
@@ -213,37 +192,34 @@ export default function Effects({
       blur.scale.value = depthOfField * BLUR_SCALE;
       camera.getWorldDirection(forward);
       if (focusTarget === "tour") {
-        const { center, radiusCm, fadeCm, tall, share } = tourRuntime.regard;
-        const { projectionMatrix } = camera;
-        toTarget.copy(center).applyMatrix4(camera.matrixWorldInverse);
-        // 後ろにあるときは、画面の外
-        const depth = Math.max(1, -toTarget.z);
-        // 画面の高さの半分は、奥行き 1 あたりこの長さに当たる
-        const half = 1 / projectionMatrix.elements[5];
-        toTarget.applyMatrix4(projectionMatrix);
-        regard.center.value.set(0.5 + toTarget.x / 2, 0.5 - toTarget.y / 2);
-        const heightCm = 2 * half * depth;
-        // 縦に長い物は cm のまま、ほかは画面の高さに対する割合で測る
-        regard.radius.value = tall
-          ? radiusCm
-          : (REGARD_CLEAR * radiusCm) / heightCm;
-        regard.fade.value = tall ? fadeCm : fadeCm / heightCm;
-        regard.aspect.value =
-          projectionMatrix.elements[5] / projectionMatrix.elements[0];
-        regard.tall.value = tall ? 1 : 0;
-        const m = camera.matrixWorld.elements;
-        regard.across.value.set(m[0], m[4], m[8], m[12] - center.x);
-        regard.half.value.set(1 / projectionMatrix.elements[0], half);
-        regard.share.value = share;
-        blur.scale.value *= IDLE_SCALE + (1 - IDLE_SCALE) * share;
-      }
-      if (focusTarget === "tour") toTarget.copy(tourRuntime.focus);
-      else toTarget.set(...focusTarget);
+        toTarget
+          .copy(tourRuntime.focus)
+          .applyMatrix4(camera.matrixWorldInverse);
+        const depth = Math.max(30, -toTarget.z);
+        const { elements } = camera.projectionMatrix;
+        toTarget.applyMatrix4(camera.projectionMatrix);
+        around.center.value.set(0.5 + toTarget.x / 2, 0.5 - toTarget.y / 2);
+        around.clear.value =
+          (tourRuntime.around.clearCm * elements[5]) / (2 * depth);
+        around.aspect.value = elements[5] / elements[0];
+        around.strength.value = tourRuntime.around.strength;
+        toTarget.copy(tourRuntime.focus);
+      } else toTarget.set(...focusTarget);
       toTarget.sub(camera.position);
       const distance = Math.max(30, toTarget.dot(forward));
       // 目のピント合わせのように、少し遅れて追う
-      const k = 1 - Math.exp(-8 * Math.min(delta, 0.1));
+      const k = 1 - Math.exp(-FOCUS_RATE * Math.min(delta, 0.1));
       focus.value += (distance - focus.value) * k;
+      const range = blurRange(
+        focus.value,
+        (focusTarget === "tour" && tourRuntime.sharp) || [distance, distance],
+      );
+      // 広げるのはすぐに、狭めるのはゆっくり（狭め方が速いと、周りが急にぼけて見える）
+      blur.range.value +=
+        (range - blur.range.value) *
+        (range > blur.range.value
+          ? 1
+          : 1 - Math.exp(-3 * Math.min(delta, 0.1)));
     }
     // 前倒しのコンパイルの間は描かない（読み込み画面の下なので見えない。ReadyProbe）
     if (compileGate.compiling) return;

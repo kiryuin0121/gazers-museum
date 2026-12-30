@@ -5,12 +5,8 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three/webgpu";
 import { diag } from "@/lib/diag";
 import { playFootstep } from "@/lib/footsteps";
-import {
-  advanceLight,
-  PAINTING_FADE_CM,
-  tourRuntime,
-  useTourStore,
-} from "@/lib/tour/runtime";
+import type { Sight } from "@/lib/tour/gaze";
+import { tourRuntime, useTourStore } from "@/lib/tour/runtime";
 import type { TourStop } from "@/lib/tour/stops";
 import { type BodyPose, createWalker } from "@/lib/tour/walker";
 import StandingViewer from "./StandingViewer";
@@ -28,12 +24,15 @@ const clamp = THREE.MathUtils.clamp;
 
 export default function TourCamera({
   stops,
+  sights,
   initialStop,
   distanceCm,
   head,
   pinned,
 }: {
   stops: TourStop[];
+  // 壁の絵の位置（ピントを合わせる）
+  sights: Sight[];
   initialStop: number;
   // 最初の作品でだけ使う、批評用の初期の距離と頭の向き（?dist= ?head=）
   distanceCm: number | null;
@@ -43,7 +42,10 @@ export default function TourCamera({
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
   // stops が作り直されても、今いる作品から続ける
   const at = useRef(initialStop);
-  const walker = useMemo(() => createWalker(stops, at.current), [stops]);
+  const walker = useMemo(
+    () => createWalker(stops, at.current, sights),
+    [stops, sights],
+  );
   const stopId = useTourStore((state) => state.stopId);
   const walking = useTourStore((state) => state.walking);
   const setUi = useTourStore((state) => state.set);
@@ -68,18 +70,17 @@ export default function TourCamera({
     const index = at.current;
     tourRuntime.stopIds = stops.map((s) => s.id);
     tourRuntime.stillIds = stops.filter((s) => s.still).map((s) => s.id);
-    tourRuntime.light = { stop: index, level: 1 };
-    tourRuntime.roomTurned = false;
+    tourRuntime.stopS = walker.path.stopS;
+    tourRuntime.length = walker.path.length;
+    tourRuntime.s = walker.state.s;
+    tourRuntime.roomTurned = walker.roomTurned();
     tourRuntime.walking = false;
-    tourRuntime.regard.center.set(...stops[index].frame.center);
-    tourRuntime.regard.radiusCm = stops[index].radiusCm;
-    tourRuntime.regard.fadeCm = PAINTING_FADE_CM;
-    tourRuntime.regard.tall = false;
-    tourRuntime.regard.share = 1;
+    tourRuntime.around.strength = 0;
     tourRuntime.approaching = index;
     tourRuntime.focus.set(...stops[index].frame.center);
+    tourRuntime.sharp = null;
     setUi({ stopId: stops[index].id, walking: false });
-  }, [stops, setUi]);
+  }, [stops, walker, setUi]);
 
   const look = () => {
     const { dir } = scratch.current;
@@ -124,10 +125,6 @@ export default function TourCamera({
       pitch,
       pitchRate: clamp(s.pitchRate, -MAX_TURN_RATE, MAX_TURN_RATE),
       roll: Math.asin(clamp(right.y / Math.cos(pitch), -1, 1)),
-      focus: tourRuntime.focus.clone(),
-      halfFov: Math.atan(
-        Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * camera.aspect,
-      ),
     };
   };
 
@@ -153,7 +150,6 @@ export default function TourCamera({
       }
     }
 
-    advanceLight(walker.state.goal, dt);
     if (!walker.state.walking) {
       watch(dt);
       return;
@@ -176,16 +172,14 @@ export default function TourCamera({
         yaw: out.yaw,
       });
 
-    // 隣の部屋を回すときは、中にいる見る人も一緒に回っている（lib/nextRoom.ts）。
+    // 隣の部屋の作品の前を過ぎたら、隣の部屋と見る人を一緒に 180° 回す（見える物は変わらない。lib/nextRoom.ts）。
     // 部屋は、このフレームの描画の前に回る（NextRoom.tsx）
-    tourRuntime.roomTurned = walker.state.turned;
+    tourRuntime.s = walker.state.s;
+    tourRuntime.roomTurned = walker.roomTurned();
     tourRuntime.focus.copy(out.focus);
-    const { regard } = tourRuntime;
-    regard.center.copy(out.regard.center);
-    regard.radiusCm = out.regard.radiusCm;
-    regard.fadeCm = out.regard.fadeCm;
-    regard.tall = out.regard.tall;
-    regard.share = out.regard.share;
+    tourRuntime.sharp = out.arrived === null ? out.sharp : null;
+    tourRuntime.around.clearCm = out.clearCm;
+    tourRuntime.around.strength = out.around;
     tourRuntime.approaching = out.approaching;
 
     if (out.arrived !== null) {

@@ -11,7 +11,17 @@ import {
 } from "@/lib/nextRoom";
 import { findRailFrame } from "@/lib/railFrames";
 import { placeHangings } from "@/lib/roomLayout";
-import { wrapAngle } from "@/lib/tour/motion";
+import {
+  AROUND_MOST,
+  AROUND_REACH,
+  blurRange,
+  FOCUS_RATE,
+  sightFrom,
+  sightsOf,
+  wallDistance,
+} from "@/lib/tour/gaze";
+import { smoothstep, wrapAngle } from "@/lib/tour/motion";
+import { turnPoint } from "@/lib/tour/path";
 import { type TourStop, tourStops } from "@/lib/tour/stops";
 import { createWalker } from "@/lib/tour/walker";
 
@@ -39,6 +49,8 @@ export const makeSights = () =>
 export function makeStops(aspect: number): TourStop[] {
   return tourStops(placed, aspect);
 }
+
+const sights = sightsOf(placed);
 
 // 決まった乱数（同じ種なら同じ歩き）
 export function seeded(seed: number) {
@@ -68,11 +80,21 @@ export type Frame = {
   vz: number;
   speed: number;
   goal: number;
-  // 行く先の絵が目に入っているか
-  noticed: boolean;
+  // ピントの点（部屋が回っても途切れない座標）
+  focusX: number;
+  focusZ: number;
+  // 見ている所のぼけ（0 で鮮明、1 で最もぼける。画面に出る値。components/canvas/Effects.tsx と同じ計算）
+  defocus: number;
+  // 画面の中ほど（頭の向きから 30 度の内）に絵があるとき、画面に映っている絵のうち一番鮮明な物のぼけ。無ければ 0
+  dull: number;
+  // 視線のまわり 15 度の内に実際に映っている面（壁と、出入り口の向こうの壁）のうち、一番鮮明な所のぼけ
+  haze: number;
+  // 行く先の作品が、画面に映っているか（幅 60cm の額縁の端まで。別の部屋にあるときは false）
+  goalSeen: boolean;
   turned: boolean;
-  // 隣の部屋が回ったフレーム
+  // 見る人の座標が回ったフレームと、隣の部屋が回ったフレーム
   flipped: boolean;
+  roomFlipped: boolean;
 };
 
 export type Move = { at: number; step?: 1 | -1; to?: number };
@@ -94,12 +116,13 @@ export function trace(options: {
   const { aspect, from, moves, seed } = options;
   const stops = makeStops(aspect);
   const rand = seeded(seed);
-  const walker = createWalker(stops, from, rand);
+  // 横の画角の半分（ラジアン）
+  const halfFov = Math.atan(Math.tan((27.5 * Math.PI) / 180) * aspect);
+  const walker = createWalker(stops, from, sights, rand);
   const stop = stops[from];
   const { center, yaw } = stop.frame;
   const d = options.distance ?? stop.closeDistance;
   const side = options.side ?? (rand() * 2 - 1) * 5;
-  const halfFov = Math.atan(Math.tan((27.5 * Math.PI) / 180) * aspect);
   const position = new Vector3(
     center[0] + Math.sin(yaw) * d + Math.cos(yaw) * side,
     FLOOR_Y + VIEWER_EYE_HEIGHT_CM,
@@ -116,15 +139,19 @@ export function trace(options: {
     pitch: Math.atan2(center[1] - position.y, d),
     pitchRate: 0,
     roll: 0,
-    focus: new Vector3(...center),
-    halfFov,
   };
   const frames: Frame[] = [];
   let next = 0;
   let last = 0;
+  const standing = walker.turned();
   let turned = false;
+  let roomTurned = false;
   // 部屋が回った回数の分だけ戻して、途切れない座標にする
   let spun = false;
+  const body = new Vector3();
+  let before: { x: number; z: number } | null = null;
+  let focus = 0;
+  let range = 0;
   for (let i = 0; i < 60 * FPS; i++) {
     const t = i / FPS;
     while (next < moves.length && t >= moves[next].at) {
@@ -133,14 +160,85 @@ export function trace(options: {
       else walker.request(move.step ?? 1, pose);
     }
     const out = walker.step(i === 0 ? 0 : 1 / FPS);
-    const flipped = walker.state.turned !== turned;
-    turned = walker.state.turned;
+    if (Number.isNaN(out.yaw + out.position.x))
+      throw new Error(`計算が壊れた（${from} から、${JSON.stringify(moves)}）`);
+    const flipped = walker.turned() !== turned && i > 0;
+    turned = walker.turned();
+    const roomFlipped = i > 0 && walker.roomTurned() !== roomTurned;
+    roomTurned = walker.roomTurned();
     if (flipped && out.position.z > NEAR_SILL_Z) spun = !spun;
     const x = spun ? -out.position.x : out.position.x;
     const z = spun ? 2 * TURN_CENTER_Z - out.position.z : out.position.z;
     const y = out.yaw + (spun ? Math.PI : 0);
     last = i === 0 ? y : last + wrapAngle(y - last);
+    // 揺れを含まない体の位置を、部屋の座標に直す
+    body.copy(walker.state.point);
+    if (turned) turnPoint(body);
+    const at = {
+      x: spun ? -body.x : body.x,
+      z: spun ? 2 * TURN_CENTER_Z - body.z : body.z,
+    };
+    const sign = spun ? -1 : 1;
+    // 歩き出したフレームで部屋が回ったら、始めの速度も回す
+    const first = turned === standing ? 1 : -1;
+    const vx = before
+      ? (at.x - before.x) * FPS * sign
+      : pose.velocity.x * first;
+    const vz = before
+      ? (at.z - before.z) * FPS * sign
+      : pose.velocity.z * first;
+    before = at;
+    const fx = out.focus.x - out.position.x;
+    const fz = out.focus.z - out.position.z;
+    // 画面のピント: 決めた点を少し遅れて追う
+    const depth = Math.hypot(fx, fz);
+    const sharp: [number, number] =
+      out.arrived === null ? out.sharp : [depth, depth];
+    focus =
+      i === 0
+        ? depth
+        : focus + (depth - focus) * (1 - Math.exp(-FOCUS_RATE / FPS));
+    const reach = blurRange(focus, sharp);
+    range = Math.max(reach, range + (reach - range) * (1 - Math.exp(-3 / FPS)));
+    const blurAt = (d: number) => smoothstep(0, 1, Math.abs(d - focus) / range);
+    // 視線の周りのぼけは、components/canvas/Effects.tsx の beside と同じ計算
+    const aim = Math.atan2(fx, fz);
+    let central = false;
+    const inView = sights.flatMap((s) => {
+      const { x: ex, z: ez } = out.position;
+      const seen = sightFrom(s, ex, ez, out.yaw, walker.roomTurned());
+      if (!seen || seen.angle > halfFov) return [];
+      if (seen.angle < Math.PI / 6) central = true;
+      const offset = sightFrom(s, ex, ez, aim, walker.roomTurned())?.angle ?? 0;
+      const clear = out.clearCm / depth;
+      const beside =
+        smoothstep(clear, clear * AROUND_REACH, Math.tan(offset)) *
+        out.around *
+        AROUND_MOST;
+      const away = Math.abs(seen.distance * Math.cos(seen.angle) - focus);
+      return [smoothstep(0, 1, away / range + beside)];
+    });
+    const { x: ex, z: ez } = out.position;
+    const wide = Math.min(Math.PI / 12, halfFov);
+    const haze = Math.min(
+      ...[-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1].map((k) => {
+        const to = aim + k * wide;
+        return blurAt(wallDistance(ex, ez, to, true) * Math.cos(to - out.yaw));
+      }),
+    );
+    const goalFrame = stops[walker.goalIndex()].frame;
+    const goalSight = sightFrom(
+      { x: goalFrame.center[0], z: goalFrame.center[2], yaw: goalFrame.yaw },
+      ex,
+      ez,
+      out.yaw,
+      walker.roomTurned(),
+    );
     frames.push({
+      haze,
+      goalSeen:
+        goalSight !== null &&
+        goalSight.angle < halfFov + Math.atan2(60, 2 * goalSight.distance),
       t,
       x,
       y: out.position.y,
@@ -148,16 +246,20 @@ export function trace(options: {
       yaw: last,
       pitch: out.pitch,
       roll: out.roll,
-      bodyYaw: walker.state.yaw,
-      bodyX: walker.state.x,
-      bodyZ: walker.state.z,
-      vx: walker.state.v.x,
-      vz: walker.state.v.z,
-      speed: Math.hypot(walker.state.v.x, walker.state.v.z),
-      goal: walker.state.goal,
-      noticed: walker.state.noticed,
+      bodyYaw: out.yaw,
+      bodyX: body.x,
+      bodyZ: body.z,
+      vx,
+      vz,
+      speed: Math.hypot(vx, vz),
+      goal: walker.goalIndex(),
+      defocus: Math.max(blurAt(sharp[0]), blurAt(sharp[1])),
+      dull: central ? Math.min(...inView) : 0,
+      focusX: spun ? -out.focus.x : out.focus.x,
+      focusZ: spun ? 2 * TURN_CENTER_Z - out.focus.z : out.focus.z,
       turned,
       flipped,
+      roomFlipped,
     });
     if (out.arrived !== null) {
       if (next >= moves.length) break;
@@ -166,7 +268,6 @@ export function trace(options: {
       pose.velocity = { x: 0, z: 0 };
       pose.yaw = out.yaw;
       pose.pitch = out.pitch;
-      pose.focus.copy(out.focus);
     }
   }
   return frames;

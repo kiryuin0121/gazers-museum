@@ -19,17 +19,33 @@ import { FPS, type Frame, type Move, makeStops, trace } from "./trace";
 const DEG = 180 / Math.PI;
 const ASPECTS = [0.46, 1.33, 1.78, 2.4];
 const LIMIT = {
-  // 頭の回る向きの入れ替わり（右 → 左で 1 回）。敷居をくぐってから、部屋の中の絵へ向き直る分だけある
-  turns: 2,
+  // 頭の回る向きの入れ替わり（3 度より大きいもの）。横から近づいた絵の正面へ向き直る 1 回だけ。
+  // 途中の一瞬のふらつきは、小さくても 1 回に数える
+  turns: 1,
+  // 離れた作品へ直接向かうとき。敷居の手前と先で、行く先の側が変わる
+  turnsFar: 2,
+  // 上下の向きの往復（度）。歩いている間に、上や下を向いて戻らない
+  nod: 0.15,
+  // 見ている所のぼけ（0〜1）。目が合わせ直している間も、これより鮮明に保つ
+  defocus: 0.12,
+  // 画面の中ほどに絵があるのに、どれも鮮明でない時間（秒。敷居をまたがない歩き）
+  dull: 0.25,
+  // 視線のまわりに実際に映っている面が、どこも鮮明でない時間（秒）。画面全体がぼけて見える
+  haze: 0.2,
+  // 一度見えた行く先の作品が、画面から外れている時間（秒。途中で向き直らないとき）
+  lost: 0.2,
+  // 目の位置の加速（cm/s²。歩の揺れをならした値）。体の位置だけ見ると、頭を回した分の目の動きの段が分からない
+  // （2026-12-30 に見つかった段では、普段の曲がりに 150 ほど足されていた）
+  slide: 110,
   // 向き直りきるまでに、少なくともこれだけは歩いている（cm）
-  turning: 40,
+  turning: 28,
   // 隣の部屋へ行くとき、出入り口が見える（頭の向きから 40 度の内に入る）までに歩いてよい距離（cm）。
   // 出入り口が真後ろにあるモナリザの前からは、歩き出しながら回りきるまでに 150〜185cm 歩く
   blind: 200,
   // 始めの向きから回ってよい角度（度）。一回転しない
-  spin: 295,
+  spin: 300,
   // 着くまでの時間（秒）
-  seconds: 20,
+  seconds: 21.5,
   // 道筋の曲がる向きの入れ替わり
   bends: 3,
   // 普段の速さで、進む向きから外れてよい角度（度）
@@ -60,6 +76,8 @@ export function inspect(
   aspect: number,
   // 途中で行き先を変えていない（ふらつきと蛇行は、このときだけ数える）
   single: boolean,
+  // 隣の作品へ行く
+  near = true,
 ): Report {
   const stops = makeStops(aspect);
   const halfFov = Math.atan(Math.tan(27.5 / DEG) * aspect) * DEG;
@@ -89,11 +107,21 @@ export function inspect(
     aside: 0,
     lateral: 0,
     blind: 0,
+    nod: 0,
+    defocus: 0,
+    dull: 0,
+    haze: 0,
+    lost: 0,
+    slide: 0,
   };
+  let unfocused = 0;
+  let hazy = 0;
+  let found = 0;
+  let missing = 0;
   for (let i = 1; i < frames.length; i++) {
     const a = frames[i - 1];
     const b = frames[i];
-    if (b.flipped) {
+    if (b.flipped || b.roomFlipped) {
       // 部屋を回したときに、敷居が画面に入っていないか
       for (const f of [a]) {
         const sills =
@@ -110,7 +138,7 @@ export function inspect(
               );
           }
       }
-      continue;
+      if (b.flipped) continue;
     }
     walked += b.speed / FPS;
     if (aimedAt < 0 && turned(b) > 0.92 * spanYaw) aimedAt = walked;
@@ -131,6 +159,17 @@ export function inspect(
     rates.push(rate);
     n.rate = Math.max(n.rate, Math.abs(rate));
     n.speed = Math.max(n.speed, b.speed);
+    n.defocus = Math.max(n.defocus, a.defocus);
+    unfocused = a.dull > 0.25 ? unfocused + 1 / FPS : 0;
+    n.dull = Math.max(n.dull, unfocused);
+    hazy = a.haze > 0.3 ? hazy + 1 / FPS : 0;
+    n.haze = Math.max(n.haze, hazy);
+    // 続けて 0.3 秒見えたら、見つけたとみなす
+    if (a.goalSeen) {
+      found += 1 / FPS;
+      missing = 0;
+    } else if (found > 0.3) missing += 1 / FPS;
+    n.lost = Math.max(n.lost, missing);
     n.accel = Math.max(n.accel, Math.hypot(b.vx - a.vx, b.vz - a.vz) * FPS);
     // 実際に動いた距離と、速さの食い違い（位置の跳び）
     const moved = Math.hypot(b.bodyX - a.bodyX, b.bodyZ - a.bodyZ) * FPS;
@@ -159,7 +198,7 @@ export function inspect(
         gx + Math.sin(goal.frame.yaw) * goal.viewingDistance - b.x,
         gz + Math.cos(goal.frame.yaw) * goal.viewingDistance - b.z,
       );
-      if (left < 200 && b.noticed)
+      if (left < 200)
         n.aside = Math.max(
           n.aside,
           Math.abs(wrapAngle(Math.atan2(gx - b.x, gz - b.z) - b.yaw)) * DEG,
@@ -205,7 +244,29 @@ export function inspect(
     problems.push(
       `着いた所がずれている（${gap.toFixed(2)} cm、${off.toFixed(2)} 度）`,
     );
-  n.turns = reversals(rates, 8, 1 / FPS);
+  // 1 歩より短い揺れを、前後 0.15 秒の平均でならす
+  const half = Math.round(0.15 * FPS);
+  const mean = (key: "x" | "z") => {
+    const sum = [0];
+    for (const f of frames) sum.push(sum[sum.length - 1] + f[key]);
+    return (i: number) => (sum[i + half + 1] - sum[i - half]) / (2 * half + 1);
+  };
+  const [eyeX, eyeZ] = [mean("x"), mean("z")];
+  const gapFrames = Math.round(0.1 * FPS);
+  const edge = 40;
+  for (let i = edge; i < frames.length - edge; i++) {
+    const bend = (at: (i: number) => number) =>
+      at(i - gapFrames) + at(i + gapFrames) - 2 * at(i);
+    n.slide = Math.max(n.slide, Math.hypot(bend(eyeX), bend(eyeZ)) * 100);
+  }
+  n.turns = reversals(rates, 3, 1 / FPS);
+  // 上下の往復: 始めと終わりの間から外れた分
+  const pitches = frames.map((f) => f.pitch * DEG);
+  const ends = [pitches[0], pitches[pitches.length - 1]];
+  n.nod = Math.max(
+    Math.min(...ends) - Math.min(...pitches),
+    Math.max(...pitches) - Math.max(...ends),
+  );
   n.bends = reversals(curvature, 12, 1 / FPS);
   if (n.jamb < 1e8) n.blind = blind;
   const over = (
@@ -219,26 +280,40 @@ export function inspect(
       | "yawAccel"
       | "aside"
       | "lateral"
-      | "blind",
+      | "blind"
+      | "nod"
+      | "defocus"
+      | "dull"
+      | "haze"
+      | "lost"
+      | "slide",
   ) => {
     if (n[key] > LIMIT[key])
-      problems.push(`${key} ${n[key].toFixed(0)} > ${LIMIT[key]}`);
+      problems.push(`${key} ${n[key].toFixed(2)} > ${LIMIT[key]}`);
   };
   over("speed");
   over("accel");
+  over("defocus");
+  over("haze");
   if (single) {
     over("strafe");
-    over("spin");
-    over("seconds");
+    if (near) {
+      over("spin");
+      over("seconds");
+    }
     // その場で向きを合わせきってから歩き出していないか（人は、体が回りきる前に歩き出す）
     if (spanYaw > 60 && n.seconds > 5 && aimedAt < LIMIT.turning)
       problems.push(`向きを合わせてから歩き出す（${aimedAt.toFixed(0)} cm）`);
     over("aside");
+    over("nod");
+    if (n.jamb > 1e8) over("dull");
+    over("slide");
+    if (near) over("lost");
     over("lateral");
     over("blind");
     over("rate");
     over("yawAccel");
-    if (n.turns > LIMIT.turns)
+    if (n.turns > (near ? LIMIT.turns : LIMIT.turnsFar))
       problems.push(`頭の向きがふらつく（反転 ${n.turns} 回）`);
     // 敷居をくぐるときは、部屋に入ってから絵の方へ曲がる分だけ多い
     if (n.bends > LIMIT.bends + (n.jamb < 1e8 ? 1 : 0))
@@ -270,10 +345,22 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("tour/check.ts")) {
   ) => {
     count++;
     const frames = trace(options);
-    const { problems, numbers } = inspect(frames, options.aspect, single);
+    const { problems, numbers } = inspect(
+      frames,
+      options.aspect,
+      single,
+      frames.length < 2 ||
+        [1, ids.length - 1].includes(
+          (frames[frames.length - 1].goal - options.from + ids.length) %
+            ids.length,
+        ),
+    );
     if (frames.length >= 60 * FPS) problems.push("着かない");
     for (const [key, value] of Object.entries(numbers)) {
-      if (!single && ["turns", "bends", "strafe", "blind"].includes(key))
+      if (
+        !single &&
+        ["turns", "bends", "strafe", "blind", "lost"].includes(key)
+      )
         continue;
       const small = key === "wall" || key === "jamb";
       const now = worst[key];

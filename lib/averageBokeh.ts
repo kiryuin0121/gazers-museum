@@ -17,10 +17,6 @@ import {
 } from "three/tsl";
 import type { Node, Texture } from "three/webgpu";
 
-// この距離（cm）より近い物は、近い分だけぼけを大きくする。倍率の上限
-const CLOSE_CM = 330;
-const CLOSE_GAIN = 1.6;
-
 // three.js のピントの深さ（DepthOfFieldNode）の仕上げのぼかしを、周りの画素の平均に替える。
 // 元の処理は、赤・緑・青を別々に、周りで一番明るい値を残す。暗い展示室の金の額縁では、
 // 1 画素の照り返しが光の粒に広がってきらめき、金の赤と壁の青が合わさって縁が赤紫ににじむ
@@ -69,14 +65,7 @@ export function averageBokeh<T>(dofNode: T, extra: Node<"float">): T {
           float(1).sub(smoothstep(0, 0.3, added)),
         ),
       );
-      // 近くで大きく写る物は、同じ大きさのぼけでは中身が読めるので、近いほど大きくぼかす（足した分があるときだけ）
-      const close = clamp(
-        float(CLOSE_CM).div(max(node.viewZNode.negate(), 1)),
-        1,
-        CLOSE_GAIN,
-      ).sub(1);
-      const gain = close.mul(added).add(1);
-      far.assign(smoothstep(0, range, signed.abs().add(extra)).mul(gain));
+      far.assign(smoothstep(0, range, signed.abs().add(extra)));
       return float(0);
     })();
     node._CoCMaterial.outputNode = outputStruct(near, far);

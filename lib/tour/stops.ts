@@ -1,5 +1,10 @@
 import type { StandingView } from "@/components/canvas/StandingViewer";
-import { STOP_ORDER, VISITOR_FRAME_ID, WALLS } from "@/lib/galleryRoom";
+import {
+  STOP_ORDER,
+  VISITOR_FRAME_ID,
+  WALLS,
+  wallRight,
+} from "@/lib/galleryRoom";
 import { type Painting, paintings } from "@/lib/paintings";
 import { costumes } from "@/lib/portrait/costume";
 import type { PlacedHanging } from "@/lib/roomLayout";
@@ -18,8 +23,8 @@ export type TourStop = {
   perimeter: number | null;
   // 材質の中の光だけで照らす絵（本物の灯が無い、隣の部屋の絵）
   still: boolean;
-  // 絵の中心から、額縁の角までの距離（cm）。見つめている絵の外をぼかすのに使う
-  radiusCm: number;
+  // 歩いて近づくとき、見つけた作品を視線からこの角度（ラジアン）より外へは外さない。縦長の画面では狭い
+  holdAngle: number;
   // 作品を照らすスポットライト
   spot: VirtualSpot;
 };
@@ -35,6 +40,26 @@ export const PERIMETER = (() => {
   });
   return { walls, length: start };
 })();
+
+// 周長の座標の点（床の上の x、z）と、その壁の法線
+export function perimeterPoint(p: number): {
+  x: number;
+  z: number;
+  normal: [number, number];
+} {
+  const q = ((p % PERIMETER.length) + PERIMETER.length) % PERIMETER.length;
+  const entry =
+    PERIMETER.walls.find((w) => q < w.start + w.wall.length) ??
+    PERIMETER.walls[PERIMETER.walls.length - 1];
+  const { wall } = entry;
+  const r = wallRight(wall);
+  const t = q - entry.start - wall.length / 2;
+  return {
+    x: wall.center[0] + r[0] * t,
+    z: wall.center[2] + r[2] * t,
+    normal: [wall.normal[0], wall.normal[2]],
+  };
+}
 
 // 立つ人の視点の縦の画角（Scene.tsx の Canvas の fov）
 const STANDING_FOV_DEG = 55;
@@ -79,11 +104,19 @@ export function farthestInRoom(
     : room / Math.tan(angle);
 }
 
+// 見つけた作品を外さない角度（ラジアン）と、画面の横の画角の半分に対する割合の上限
+const HOLD_ANGLE = (15 * Math.PI) / 180;
+const HOLD_IN_VIEW = 0.5;
+
 export function tourStops(
   placed: PlacedHanging[],
   // 画面の横 ÷ 縦（開いたときの値。途中で変えても、道筋は作り直さない）
   aspect: number,
 ): TourStop[] {
+  const halfH = Math.atan(
+    Math.tan((STANDING_FOV_DEG * Math.PI) / 360) * aspect,
+  );
+  const holdAngle = Math.min(HOLD_ANGLE, halfH * HOLD_IN_VIEW);
   return STOP_ORDER.map((id) => {
     const found = placed.find((p) => p.hanging.id === id);
     if (!found) throw new Error(`${id} が展示室にありません`);
@@ -166,7 +199,7 @@ export function tourStops(
         ? entry.start + found.wall.length / 2 + found.hanging.along
         : null,
       still: !painting,
-      radiusCm: Math.hypot(found.frameOuter.width, found.frameOuter.height) / 2,
+      holdAngle,
       spot: found.spot,
     };
   });

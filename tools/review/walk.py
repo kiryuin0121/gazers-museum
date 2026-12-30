@@ -21,7 +21,7 @@ BASE = os.environ.get("BASE_URL", "http://localhost:3000")
 SIZE = {"width": 1280, "height": 720}
 WATCH = """() => { window.__log = []; let last = 0;
   const step = (now) => { const c = window.__camera, t = window.__tour; const e = c.matrixWorld.elements;
-    window.__log.push([now, c.position.x, c.position.z, Math.atan2(-e[8], -e[10]), t.walking ? 1 : 0, t.roomTurned ? 1 : 0, c.position.y, t.light.level]);
+    window.__log.push([now, c.position.x, c.position.z, Math.atan2(-e[8], -e[10]), t.walking ? 1 : 0, t.roomTurned ? 1 : 0, c.position.y]);
     requestAnimationFrame(step); };
   requestAnimationFrame(step); }"""
 

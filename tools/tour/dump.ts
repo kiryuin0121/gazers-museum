@@ -30,7 +30,7 @@ const routes = [1, -1].flatMap((step) =>
             f.yaw,
             f.speed,
             f.pitch,
-            f.noticed ? stops[f.goal].id : null,
+            f.goalSeen ? stops[f.goal].id : "",
           ]),
       };
     }),
