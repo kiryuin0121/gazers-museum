@@ -55,13 +55,15 @@ const BY_WALL_FROM_CM = 600;
 const BY_WALL: [number, number] = [25 * rad, 40 * rad];
 const BY_WALL_UNTIL_CM: [number, number] = [100, 400];
 const SPOTTED_BY_WALL: [number, number] = [45 * rad, 35 * rad];
-// 歩く間、行く先の作品が画面の真ん中から離れていてよい幅は、横の画角の半分からこの角度（ラジアン）を引いた分。
-// 縦長の画面では 0 になり、いつも真ん中に捉える（狭い画面で離すと、見ている物が端で切れ、首を振ったように見える）。
-// 額縁の端が、画面のこの割合より外へ出る分も狭める
-const OFF_CENTER_FROM = 20 * rad;
+// 歩く間、行く先の作品が画面の真ん中から離れていてよい幅は、横の画角の半分からこの角度（ラジアン。横長の画面と縦長の
+// 画面）を引いた分。横長では、作品を画面の中に置いたまま進む先を見る（真ん中に捉え続けると、部屋の角や戸口が画面から
+// 出て、壁と絵だけが大きくなり、ズームに見える）。縦長の画面では 0 になり、いつも真ん中に捉える（狭い画面で離すと、
+// 見ている物が端で切れ、首を振ったように見える）。額縁の端が、画面のこの割合より外へ出る分も狭める
+const OFF_CENTER_FROM: [number, number] = [10 * rad, 20 * rad];
+const OFF_CENTER_MOST = 20 * rad;
 const FRAME_WITHIN = 0.85;
 // 真ん中から少し離れていてもよいのは、着くまでの残りがこの距離（cm）まで。近づくにつれて正面に捉える
-const CENTER_GOAL_CM: [number, number] = [120, 520];
+const CENTER_GOAL_CM: [number, number] = [40, 260];
 // 縦長の画面で画角を広げる時間（歩き出してからの秒。見ていた絵から向きを変える間に広げ、絵が縮んで見えないように
 // する）、変わる速さ（1 秒あたり）、戻し始める、着くまでの残りの距離（cm）
 const WIDEN_S: [number, number] = [0.35, 1.5];
@@ -70,7 +72,7 @@ const WIDEN_BACK_CM = 700;
 // 見つけてから、頭が向くまでの早さ（1 秒あたり）
 const TURN_TO_GOAL_RATE = 4;
 // 作品を通り越して線の先を見るときに、OFF_CENTER_FROM の幅を狭める割合
-const PAST_GOAL = 0.3;
+const PAST_GOAL = 0.6;
 // 作品の向きの変わる速さをならす速さ（1 秒あたり）
 const GOAL_RATE_FOLLOW = 6;
 // 体ごと作品へ向き直る間の、着くまでの残りの距離（cm）
@@ -79,6 +81,10 @@ const FACE_GOAL_CM: [number, number] = [30, 180];
 const SET_OFF_S: [number, number] = [0.05, 1];
 // 歩き出しに、見ていた絵から線の先へ目を移し終えるまでの時間（秒）
 const LOOK_AWAY_S = 1.9;
+// 隣の部屋から出るときは、戸口がほぼ真後ろにある。大きく向きを変えるときほど人は速く回るので、目を移す時間（秒）を
+// 短くし、頭が回る速さの上限（ラジアン/秒）を上げる。ほかと同じ速さだと、脇の絵の真横まで来てから戸口へ向き直る
+const LOOK_AWAY_OUT_S = 1.5;
+const TURN_OUT_RATE = 60 * rad;
 // 毎回の違い（±。いつも同じ間で向き直らない）と、歩いている途中で行く先を変えたときの時間（秒）
 const LOOK_AWAY_JITTER = 0.25;
 const LOOK_AWAY_MOVING_S = 1.1;
@@ -181,6 +187,8 @@ export function createWalker(
     // 線を引いた時刻に持っていた、線に沿わない速度（消していく）
     carryV: { x: 0, z: 0 },
     routeAt: 0,
+    // 立っていた所から歩き出したときの、頭の向き
+    stoodYaw: 0,
     // 歩の揺れ（体の位置からの、目の位置のずれ）と、線を引き直したときに跳んだ分（消していく）
     sway: new Vector3(),
     carrySway: null as Vector3 | null,
@@ -272,6 +280,7 @@ export function createWalker(
           : head.yaw,
         bend: moving && before ? before.bendAt(w.d) : null,
         moving,
+        turned: head.yaw - w.stoodYaw,
       },
       w.target,
       facingAt(w.target),
@@ -282,9 +291,6 @@ export function createWalker(
     w.goalYaw = null;
     w.goalRate = 0;
     w.yawFrom = head.yaw;
-    w.lookAwayS = moving
-      ? LOOK_AWAY_MOVING_S
-      : LOOK_AWAY_S * (1 + (rand() * 2 - 1) * LOOK_AWAY_JITTER);
     w.pitchFrom = w.pitch;
     w.eyeFrom = { ...w.eyeRef };
     // 今の速度のうち、線に沿う分はそのまま歩く速さに（行く先までに止まれる速さまで）、残りは少し流れて消える
@@ -298,6 +304,10 @@ export function createWalker(
     w.carryV = { x: x - dir.x * w.v, z: z - dir.z * w.v };
     const [first] = route.sills;
     w.leaving = first && w.point.z > NEAR_SILL_Z ? first.d : null;
+    w.lookAwayS = moving
+      ? LOOK_AWAY_MOVING_S
+      : (w.leaving === null ? LOOK_AWAY_S : LOOK_AWAY_OUT_S) *
+        (1 + (rand() * 2 - 1) * LOOK_AWAY_JITTER);
     const byWall = route.sills.length === 0 && route.length > BY_WALL_FROM_CM;
     w.wallSide = byWall ? Math.sign(wrapAngle(w.yawFrom - route.yawAt(0))) : 0;
     w.route = route;
@@ -363,7 +373,11 @@ export function createWalker(
     let slack =
       Math.max(
         0,
-        Math.min(halfFov - OFF_CENTER_FROM, halfFov * FRAME_WITHIN - frame),
+        Math.min(
+          halfFov - mix(OFF_CENTER_FROM),
+          halfFov * FRAME_WITHIN - frame,
+          OFF_CENTER_MOST,
+        ),
       ) *
       smoothstep(...CENTER_GOAL_CM, route.length - d) *
       w.onGoal;
@@ -440,6 +454,7 @@ export function createWalker(
     head.accel = 0;
     w.pitch = pose.pitch;
     w.pitchRate = pose.pitchRate;
+    w.stoodYaw = head.yaw;
     w.eyeRef = { x: Math.sin(head.yaw), z: Math.cos(head.yaw) };
     const flip = turned ? -1 : 1;
     w.velocity = { x: pose.velocity.x * flip, z: pose.velocity.z * flip };
@@ -628,7 +643,13 @@ export function createWalker(
         (rate - w.goalRate) * (1 - Math.exp(-GOAL_RATE_FOLLOW * dt));
       w.goalYaw = goalYaw;
     }
-    advanceHead(head, wantYaw + (w.goalRate / GAIN) * w.onGoal, w.phase, dt);
+    advanceHead(
+      head,
+      wantYaw + (w.goalRate / GAIN) * w.onGoal,
+      w.phase,
+      dt,
+      w.leaving !== null && w.d < w.leaving ? TURN_OUT_RATE : undefined,
+    );
 
     // 上下: 歩き出したときの角度から、着く作品を見る角度へ
     const rise = Math.atan2(goal.frame.center[1] - eyeY, goal.viewingDistance);

@@ -27,6 +27,8 @@ const CUT_TO_DOOR = 0.7;
 const ALONG_WALLS = 0.42;
 // 絵の前に立った所から踏み出す向き（立っている向きから。ラジアン）と、外れてよい幅
 const FIRST_STEP = 78 * rad;
+// 隣の部屋から出るときは、戸口がほぼ真後ろにある。はじめから戸口の側へ踏み出し、脇の絵のほうへふくらまない
+const FIRST_STEP_OUT = 120 * rad;
 const FIRST_STEP_SLACK = 20 * rad;
 // 歩いている向きから引き直すときに、外れてよい幅
 const MOVING_SLACK = 2 * rad;
@@ -41,9 +43,9 @@ const JAMB_CLEAR_CM = 42;
 // 手前の絵と柱が画面をふさぎ、くぐりながら大きく曲がることになる
 const SILL_WALL_CLEAR_CM = 160;
 // 隣の部屋では、戸口の脇に大きな風景画があるので、もう少し離れる（cm）
-const SILL_WALL_CLEAR_NEXT_CM = 170;
+const SILL_WALL_CLEAR_NEXT_CM = 200;
 const CLEAR_SLOPE = 1.4;
-const CLEAR_SLOPE_NEXT = 1.5;
+const CLEAR_SLOPE_NEXT = 1.6;
 // ほぼ真後ろへ向かうときだけ、右回りと左回りの両方を比べる（ラジアン）。近い側があるのに遠回りに回ると、
 // 部屋を見せるためにカメラを回しているように見える
 const EITHER_WAY = 165 * rad;
@@ -54,6 +56,9 @@ const TURN_COST = 20;
 // 歩きながら引き返すときに、見ながら来た壁の側を選びやすくする角度（ラジアン）と、線の無理の重み
 const BACK_BY_WALL = 40 * rad;
 const BACK_COST = 0.5;
+// ここまでに回った分をほどく側を選びやすくする割合と、その上限（ラジアン）。同じ側へ回り続けると、部屋を一周して戻る
+const UNWIND = 1;
+const UNWIND_MOST = 90 * rad;
 // 線の無理がこれより大きければ、別の線も引いて比べる
 const HARD = 40;
 // 歩く速さは、曲がりの半径がこれより小さいと、その 1/3 乗に従って落ちる（人の歩行の実測に従う）
@@ -87,6 +92,8 @@ type RouteStart = {
   yaw: number;
   bend: number | null;
   moving: boolean;
+  // 立っていた所から、ここまでに頭が回った角度（正が左。歩いているときだけ使う）
+  turned: number;
 };
 
 const FRONT_Z = BACK_WALL_Z + ROOM.depth;
@@ -307,7 +314,14 @@ export function planRoute(
       start: start.point,
       startYaw: start.moving
         ? start.yaw
-        : start.yaw + side * Math.min(Math.abs(turn), FIRST_STEP),
+        : start.yaw +
+          side *
+            Math.min(
+              Math.abs(turn),
+              here.z > NEAR_SILL_Z && sills.length > 0
+                ? FIRST_STEP_OUT
+                : FIRST_STEP,
+            ),
       startSlack: start.moving ? MOVING_SLACK : FIRST_STEP_SLACK,
       startBend: start.bend,
       side,
@@ -336,7 +350,10 @@ export function planRoute(
     (toPicture * side >= 0
       ? Math.abs(toPicture)
       : 2 * Math.PI - Math.abs(toPicture)) -
-    (side === wallSide ? BACK_BY_WALL : 0);
+    (side === wallSide ? BACK_BY_WALL : 0) -
+    (side * start.turned < 0
+      ? Math.min(Math.abs(start.turned) * UNWIND, UNWIND_MOST)
+      : 0);
   const effort = ({ cost, yaw }: Curve) => {
     if (start.moving)
       return (

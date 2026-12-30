@@ -24,10 +24,10 @@ import type { Node, Texture, TextureNode } from "three/webgpu";
 // これより小さいぼけの半径（画素）は、ぼけていないのと同じ
 const STILL_SHARP_PX = 0.25;
 
-// 奥の物のぼけの上限（最もぼけた状態を 1 として）
-const FAR_MOST = 0.55;
-// 手前の物のぼけの上限。通り過ぎる絵が、何の絵か分かる所で止める
-const NEAR_MOST = 0.7;
+// 奥の物のぼけの上限（最もぼけた状態を 1 として）。歩く人は行く先のあちこちへ目を移すので、奥の部屋の絵も何の絵か分かる
+const FAR_MOST = 0.35;
+// 手前の物のぼけの上限。すぐ脇を通る大きな絵が、何の絵か読める所で止める（強いと、目ではなくレンズに見える）
+const NEAR_MOST = 0.5;
 
 type DofInternals = {
   setup(builder: unknown): unknown;

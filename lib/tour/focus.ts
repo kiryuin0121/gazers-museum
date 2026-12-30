@@ -207,7 +207,7 @@ export function createFocus(sights: Sight[]) {
     out.around =
       smoothstep(0, 1.2, input.since) *
       smoothstep(0, 260, input.left) *
-      (1 + 0.9 * deep);
+      (1 + 0.4 * deep);
   };
 
   return { out, reset, step };

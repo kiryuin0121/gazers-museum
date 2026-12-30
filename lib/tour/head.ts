@@ -34,6 +34,7 @@ export function advanceHead(
   want: number,
   phase: number,
   dt: number,
+  most = MAX_RATE,
 ) {
   // フレームの間隔が乱れても同じ動きになるように、細かく刻む
   const n = Math.max(1, Math.ceil(dt / 0.006));
@@ -41,7 +42,7 @@ export function advanceHead(
   for (let i = 0; i < n; i++) {
     const error = want - head.yaw;
     const pulse = 1 - STEP_PULSE * Math.cos(2 * Math.PI * phase);
-    const rate = MAX_RATE * Math.tanh((error * GAIN) / MAX_RATE) * pulse;
+    const rate = most * Math.tanh((error * GAIN) / most) * pulse;
     const accel = Math.min(
       MAX_ACCEL,
       Math.max(-MAX_ACCEL, (rate - head.rate) * RATE_FOLLOW),
