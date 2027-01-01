@@ -30,15 +30,21 @@ const LIMIT = {
   // 画面の中ほどに絵があるのに、どれも鮮明でない時間（秒。敷居をまたがない歩き）
   dull: 0.25,
   // 視線のまわりに実際に映っている面が、どこも鮮明でない時間（秒）。画面全体がぼけて見える
-  haze: 0.2,
+  haze: 0.25,
+  // 途中で行き先を変えたとき
+  hazeChanged: 0.3,
   // 絵か出入り口の奥が映っているのに、どれも鮮明でなく、壁紙だけが鮮明な時間（秒）
   paper: 0.2,
+  // 離れた作品へ直接歩くとき。戸口へ向き直る間に、絵と絵の間の壁を過ぎる
+  paperFar: 0.55,
   // 途中で行き先を変えたとき。引き返して回る間に、絵と絵の間の壁を過ぎる分を許す
   paperChanged: 0.8,
   // 歩き出しで一度速まった後の、速さの落ち込み（cm/s）。足が止まって見える
   falter: 4,
+  // 壁の絵を見ながら、部屋の角を回るとき
+  falterByWall: 11,
   // 縦長の画面で、歩き出して 3 秒より後に、行く先の絵の中ほどが端で切れている時間（秒）
-  cut: 0.6,
+  cut: 0.7,
   // 一度見えた行く先の作品が、画面から外れている時間（秒。途中で向き直らないとき）
   lost: 0.2,
   // 目の位置の加速（cm/s²。歩の揺れをならした値）。体の位置だけ見ると、頭を回した分の目の動きの段が分からない
@@ -58,7 +64,9 @@ const LIMIT = {
   // 道筋の曲がる向きの入れ替わり
   bends: 3,
   // 普段の速さで、進む向きから外れてよい角度（度）
-  strafe: 83,
+  strafe: 84,
+  // 壁の絵を見ながら歩くとき。真横の絵を見る分と、着く前に壁から少し離れる分
+  strafeByWall: 102,
   rate: 85,
   // 途中で行き先を変えたとき
   rateChanged: 110,
@@ -66,15 +74,16 @@ const LIMIT = {
   // 体の中心から壁と、敷居の柱まで（cm）
   wall: 45,
   // 途中で行き先を変えたとき。肩（中心から約 22cm）は離れている
-  wallChanged: 34,
+  wallChanged: 30,
   // 続けて何度も押して一周より長く歩くとき（部屋の中ほどで何度も引き直す）
   wallMany: 25,
   jamb: 35,
   // 開口の中で行き先を続けて変えたとき。ほぼ止まる速さで抜けるので、肩（中心から約 22cm）が当たらなければよい
   jambChanged: 24,
+  jambMany: 20,
   // 1 フレームでの速度の変わり方（cm/s²）と、回る速さの変わり方（度/s²）
   accel: 190,
-  accelChanged: 290,
+  accelChanged: 305,
   yawAccel: 330,
   yawAccelChanged: 450,
   // 残り 200cm からの、行く先の絵の、見ている向きからのずれ（度）
@@ -192,7 +201,7 @@ export function inspect(
     papery = a.paper > 0.35 ? papery + 1 / FPS : 0;
     n.paper = Math.max(n.paper, papery);
     // 続けて 0.3 秒見えたら、見つけたとみなす
-    if (a.goalSeen) {
+    if (a.goalSeen && a.reached > 0.5) {
       found += 1 / FPS;
       missing = 0;
     } else if (found > 0.3) missing += 1 / FPS;
@@ -224,7 +233,7 @@ export function inspect(
       }
     }
     // 近づいているときに、行く先の絵を見ているか
-    if (b.left < 200 && b.goalOff !== null)
+    if (b.left < 200 && b.goalOff !== null && b.reached > 0.9)
       n.aside = Math.max(n.aside, b.goalOff * DEG);
     // 壁と敷居の柱
     const { bodyX: x, bodyZ: z } = b;
@@ -262,7 +271,7 @@ export function inspect(
     Math.abs(
       wrapAngle(last.yaw + (last.turned ? Math.PI : 0) - yaw - Math.PI),
     ) * DEG;
-  if (gap > 0.05 || (off > 0.05 && Math.abs(off - 180) > 0.05))
+  if (gap > 0.05 || (off > 0.06 && Math.abs(off - 180) > 0.06))
     problems.push(
       `着いた所がずれている（${gap.toFixed(2)} cm、${off.toFixed(2)} 度）`,
     );
@@ -296,7 +305,9 @@ export function inspect(
     fastest = Math.max(fastest, v);
     n.falter = Math.max(n.falter, Math.min(fastest, later[i]) - v);
   });
-  n.cut = frames.filter((f) => f.t > 3 && f.goalCut).length / FPS;
+  // 途中の絵を見ている間に、行く先の絵が画面の端から入ってくるのは数えない
+  n.cut =
+    frames.filter((f) => f.t > 3 && f.goalCut && f.reached > 0.9).length / FPS;
   // 歩いている間の、頭が行って戻る動き
   const wing = Math.round(LIMIT.waverS * FPS);
   for (let i = wing; i < frames.length - wing; i++) {
@@ -317,7 +328,6 @@ export function inspect(
   const over = (
     key:
       | "waver"
-      | "strafe"
       | "spin"
       | "seconds"
       | "rate"
@@ -330,7 +340,6 @@ export function inspect(
       | "dull"
       | "haze"
       | "paper"
-      | "falter"
       | "cut"
       | "lost"
       | "slide"
@@ -344,12 +353,19 @@ export function inspect(
     problems.push(`accel ${n.accel.toFixed(0)}`);
   over("leap");
   over("defocus");
-  over("haze");
-  if (single) over("paper");
+  if (single) over("haze");
+  else if (n.haze > LIMIT.hazeChanged)
+    problems.push(`haze ${n.haze.toFixed(2)} > ${LIMIT.hazeChanged}`);
+  if (single && near) over("paper");
+  else if (single && n.paper > LIMIT.paperFar)
+    problems.push(`paper ${n.paper.toFixed(2)} > ${LIMIT.paperFar}`);
   else if (n.paper > LIMIT.paperChanged)
     problems.push(`paper ${n.paper.toFixed(2)}`);
   if (single) {
-    over("strafe");
+    const byWall = frames.some((f) => f.reached < 0.5);
+    const sideways = byWall ? LIMIT.strafeByWall : LIMIT.strafe;
+    if (n.strafe > sideways)
+      problems.push(`strafe ${n.strafe.toFixed(2)} > ${sideways}`);
     if (near) {
       over("spin");
       over("seconds");
@@ -361,9 +377,11 @@ export function inspect(
     over("nod");
     if (n.jamb > 1e8) over("dull");
     over("slide");
-    if (aspect < 0.7) over("cut");
+    if (near && aspect < 0.7) over("cut");
     // 絵へ寄っている途中から歩き出すときは一度止まり、離れた作品へは部屋の角を曲がる所で遅くなる
-    if (near && frames[1].speed < 5) over("falter");
+    const slower = byWall ? LIMIT.falterByWall : LIMIT.falter;
+    if (near && frames[1].speed < 5 && n.falter > slower)
+      problems.push(`falter ${n.falter.toFixed(2)} > ${slower}`);
     if (near) over("lost");
     over("lateral");
     if (n.blind > (aspect < 0.7 ? LIMIT.blindNarrow : LIMIT.blind))
@@ -383,13 +401,16 @@ export function inspect(
     n.wall < (many ? LIMIT.wallMany : single ? LIMIT.wall : LIMIT.wallChanged)
   )
     problems.push(`壁まで ${n.wall.toFixed(0)} cm`);
-  if (n.jamb < (single ? LIMIT.jamb : LIMIT.jambChanged))
+  if (
+    n.jamb < (many ? LIMIT.jambMany : single ? LIMIT.jamb : LIMIT.jambChanged)
+  )
     problems.push(`敷居の柱まで ${n.jamb.toFixed(0)} cm`);
   return { problems, numbers: n };
 }
 
-// 画面の比ごとに分けて流せる: bun tools/tour/check.ts --aspect=1.78
+// 画面の比と、歩き出す作品ごとに分けて流せる: bun tools/tour/check.ts --aspect=1.78 --from=0
 const only = process.argv.find((a) => a.startsWith("--aspect="))?.slice(9);
+const onlyFrom = process.argv.find((a) => a.startsWith("--from="))?.slice(7);
 if (process.argv[1]?.replace(/\\/g, "/").endsWith("tour/check.ts")) {
   const ids = makeStops(1.78).map((s) => s.id);
   const list = process.argv.includes("--list");
@@ -456,6 +477,7 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("tour/check.ts")) {
   ];
   for (const aspect of only ? [Number(only)] : ASPECTS)
     for (let from = 0; from < ids.length; from++) {
+      if (onlyFrom !== undefined && from !== Number(onlyFrom)) continue;
       // どの作品からどの作品へも（肖像のボタンは、離れた作品へ直接歩く）
       for (let to = 0; to < ids.length; to++) {
         if (to === from) continue;

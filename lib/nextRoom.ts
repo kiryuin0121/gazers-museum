@@ -32,8 +32,8 @@ import { costumeFiles, costumes } from "@/lib/portrait/costume";
 
 // 横の壁に 2 枚を並べて、どちらの前に立っても、もう 1 枚と部屋の角が画面に入らない奥行き
 export const NEXT_ROOM = { width: 700, depth: 900 };
-// 止まって鑑賞する 2 枚の、壁の中心からの距離（cm）
-const STOP_ALONG_CM = 185;
+// 止まって鑑賞する 2 枚の、壁の中心からの距離（cm）。間に小さな絵を 1 枚掛け、歩く途中で見られるようにする
+const STOP_ALONG_CM = 225;
 const FRONT_Z = findWall("front").center[2];
 // 隣の展示室の始まり（手前の壁の裏の面）と、180° 回す軸
 export const NEXT_ROOM_START_Z = FRONT_Z + WALL_THICKNESS_CM;
@@ -113,20 +113,11 @@ export const NEXT_ROOM_HANGINGS: Hanging[] = [
     centerHeight: EYE_LINE_CM,
     light: 1.35,
   },
-  dummy(
-    "windmill-wijk",
-    "right",
-    -285,
-    "ワイク・バイ・ドゥールステーデの風車",
-    "ロイスダール",
-    101,
-    83,
-    "gilt",
-  ),
+  dummy("little-street", "left", 0, "小路", "フェルメール", 44, 54.3, "ebony"),
   dummy(
     "view-of-delft",
     "right",
-    0,
+    -190,
     "デルフト眺望",
     "フェルメール",
     117.5,
@@ -136,7 +127,7 @@ export const NEXT_ROOM_HANGINGS: Hanging[] = [
   dummy(
     "winter-landscape",
     "right",
-    280,
+    190,
     "スケートをする人々のいる冬景色",
     "アーフェルカンプ",
     131.9,
@@ -154,14 +145,14 @@ export const NEXT_ROOM_HANGINGS: Hanging[] = [
     "gilt",
   ),
   dummy(
-    "little-street",
+    "windmill-wijk",
     "front",
     205,
-    "小路",
-    "フェルメール",
-    44,
-    54.3,
-    "ebony",
+    "ワイク・バイ・ドゥールステーデの風車",
+    "ロイスダール",
+    101,
+    83,
+    "gilt",
   ),
   dummy(
     "bleaching-haarlem",

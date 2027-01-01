@@ -57,6 +57,8 @@ type FocusInput = {
   // 歩き出してからの時間（秒）と、着くまでの距離（cm）
   since: number;
   left: number;
+  // 行く先の作品を見てよい割合（0〜1）。壁の絵を順に見て歩く間は、視線がそこに届くまで 0
+  reached: number;
 };
 
 // ピントの合う所を、毎フレーム計算する。sights: 壁の絵（視線の近くにある絵に、目を留める）
@@ -114,7 +116,9 @@ export function createFocus(sights: Sight[]) {
       headYaw,
       roomTurned,
     );
-    const spotted = seen ? 1 - smoothstep(...SPOT_GOAL, seen.angle) : 0;
+    const spotted = seen
+      ? (1 - smoothstep(...SPOT_GOAL, seen.angle)) * input.reached
+      : 0;
     // 行く先が変わったら、探し直す（前の割合のまま新しい行く先へ向けると、目が一瞬、逆へ振れる）
     if (f.goal !== input.goalIndex) {
       f.goal = input.goalIndex;

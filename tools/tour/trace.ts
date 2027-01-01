@@ -97,6 +97,8 @@ export type Frame = {
   goalSeen: boolean;
   // 行く先の絵が映っているが、中ほど（中心から 15cm まで）が画面の端で切れている
   goalCut: boolean;
+  // 視線が行く先の絵に届いた割合（0〜1。同じ部屋の中では、途中の絵を見終えるまで 0）
+  reached: number;
   // 行く先の絵のぼけ（画面に映っているとき。出入り口越しも含む）。映っていなければ 0
   goalBlur: number;
   // 見ている向きからの、行く先の絵のずれ（ラジアン。見えない所にあれば null）と、着くまでの残り（cm）
@@ -287,6 +289,7 @@ export function trace(options: {
         goalSight.angle > halfFov - Math.atan2(15, goalSight.distance),
       empty: !shown && doorway.every((d) => d === 1),
       goalOff: goalSight?.angle ?? null,
+      reached: walker.state.reached,
       left: walker.state.route ? walker.state.route.length - walker.state.d : 0,
       goalBlur:
         goalSight !== null &&

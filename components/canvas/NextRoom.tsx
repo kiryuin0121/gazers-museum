@@ -118,9 +118,9 @@ export function NextRoom({
   );
   const sconces = useMemo(
     () =>
-      // 人物画の壁は、2 枚の間の 1 つだけ。部屋の角の側は付けない（壁の灯の枠に収める。WALL_POOL_SLOTS）
+      // 横の壁は、絵と絵の間だけ。部屋の角の側は付けない（壁の灯の枠に収める。shaders/damaskWall.ts の WALL_POOL_SLOTS）
       placeSconces(placed, NEXT_ROOM_WALLS, NEXT_ROOM_DOORWAYS).filter(
-        (s) => s.wall.id !== "left" || Math.abs(s.along) < 100,
+        (s) => Math.abs(s.along) < 200,
       ),
     [placed],
   );
